@@ -1,0 +1,195 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+// 用「和发布完全相同的源码」跑测试：构建时是原样拼接，这里也是原样 eval。
+const source = readFileSync(new URL('../src/parts/10-doc-model.js', import.meta.url), 'utf8');
+const LH_DOC = new Function(source + '\nreturn LH_DOC;')();
+
+const fixture = (name) =>
+  readFileSync(fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url)), 'utf8');
+
+const academic = fixture('sample-academic.md');
+const minimal = fixture('sample-minimal.md');
+
+const shape = (blocks) =>
+  blocks.map((b) => ({
+    type: b.type,
+    text: b.text,
+    level: b.level,
+    ordered: b.ordered,
+    marker: b.marker,
+    indent: b.indent,
+  }));
+
+test('解析：标题/段落/引用/列表/表格/代码/脚注都能识别', () => {
+  const blocks = LH_DOC.parseMarkdown(academic);
+  const types = new Set(blocks.map((b) => b.type));
+
+  for (const t of ['heading', 'paragraph', 'quote', 'list', 'table', 'code', 'raw']) {
+    assert.ok(types.has(t), `缺少 ${t} 块`);
+  }
+  assert.equal(blocks[0].type, 'heading');
+  assert.equal(blocks[0].level, 1);
+  assert.equal(blocks[0].text, '短视频冲击下的大学生深度阅读：表征、机制与对策');
+
+  const table = blocks.find((b) => b.type === 'table');
+  assert.match(table.text, /\|\s*---\s*\|/);
+
+  const code = blocks.find((b) => b.type === 'code');
+  assert.equal(code.lang, 'js');
+  assert.match(code.text, /^```js/);
+});
+
+test('解析：每个块都有唯一 id，且重复解析 id 不变', () => {
+  const a = LH_DOC.createDoc(academic);
+  const b = LH_DOC.createDoc(academic);
+  const ids = a.blocks.map((x) => x.id);
+
+  assert.equal(new Set(ids).size, ids.length, 'id 必须唯一');
+  assert.deepEqual(ids, b.blocks.map((x) => x.id), '同一文档重复解析 id 必须一致');
+  assert.equal(ids[0], 'b1-0');
+});
+
+test('往返：parse → serialize → parse 不丢块、不丢文字', () => {
+  const doc1 = LH_DOC.createDoc(academic);
+  const md2 = LH_DOC.serializeDoc(doc1);
+  const doc2 = LH_DOC.createDoc(md2);
+
+  assert.deepEqual(shape(doc2.blocks), shape(doc1.blocks));
+
+  // 再往返一次必须完全稳定（幂等）
+  const md3 = LH_DOC.serializeDoc(doc2);
+  assert.equal(md3, md2);
+});
+
+test('往返：极简文档（含分隔线与列表）同样稳定', () => {
+  const doc = LH_DOC.createDoc(minimal);
+  const md2 = LH_DOC.serializeDoc(doc);
+  const doc2 = LH_DOC.createDoc(md2);
+
+  assert.deepEqual(shape(doc2.blocks), shape(doc.blocks));
+  assert.equal(LH_DOC.serializeDoc(doc2), md2);
+  assert.ok(doc.blocks.some((b) => b.type === 'hr'));
+});
+
+test('大纲：按标题层级嵌套，节点指向块 id', () => {
+  const doc = LH_DOC.createDoc(academic);
+  const roots = doc.outline;
+
+  assert.equal(roots.length, 1);
+  assert.equal(roots[0].level, 1);
+  assert.ok(roots[0].children.length >= 3);
+
+  const intro = roots[0].children.find((n) => n.title === '一、引言');
+  assert.ok(intro, '应有「一、引言」节点');
+  assert.ok(intro.children.some((n) => n.level === 3), '三级标题应挂在二级下面');
+
+  const all = [];
+  const walk = (nodes) => nodes.forEach((n) => { all.push(n); walk(n.children); });
+  walk(roots);
+  for (const node of all) {
+    assert.ok(doc.blocks.some((b) => b.id === node.blockId), `大纲节点指向不存在的块：${node.blockId}`);
+  }
+});
+
+test('字数：汉字按字、英文数字按词、字符数不含空白', () => {
+  const c = LH_DOC.countText('你好，world 2026！');
+  assert.equal(c.cjk, 2);
+  assert.equal(c.latinWords, 2);
+  assert.equal(c.words, 4);
+  assert.equal(c.chars, 13);
+
+  const doc = LH_DOC.createDoc(academic);
+  const stats = LH_DOC.docStats(doc);
+  assert.ok(stats.cjk > 500, `正文字数偏少：${stats.cjk}`);
+  assert.equal(stats.words, stats.cjk + stats.latinWords);
+});
+
+test('diff：纯新增只产生 eq + ins', () => {
+  const ops = LH_DOC.diffChars('今天天气好', '今天天气很好');
+  const stats = LH_DOC.diffStats(ops);
+
+  assert.equal(stats.added, 1);
+  assert.equal(stats.removed, 0);
+  assert.equal(ops.map((o) => o.text).join(''), '今天天气很好');
+});
+
+test('diff：把「很」换成「非常」算替换，不算纯新增', () => {
+  const stats = LH_DOC.diffStats(LH_DOC.diffChars('今天天气很好', '今天天气非常好'));
+  assert.equal(stats.added, 2);
+  assert.equal(stats.removed, 1);
+});
+
+test('diff：替换产生 del + ins，且能还原两侧原文', () => {
+  const ops = LH_DOC.diffChars('甲乙丙', '甲乙丁');
+  const stats = LH_DOC.diffStats(ops);
+
+  assert.equal(stats.added, 1);
+  assert.equal(stats.removed, 1);
+  const oldSide = ops.filter((o) => o.type !== 'ins').map((o) => o.text).join('');
+  const newSide = ops.filter((o) => o.type !== 'del').map((o) => o.text).join('');
+  assert.equal(oldSide, '甲乙丙');
+  assert.equal(newSide, '甲乙丁');
+});
+
+test('diff：相同文本返回单个 eq，空文本返回空数组', () => {
+  const same = LH_DOC.diffChars('一样的', '一样的');
+  assert.equal(same.length, 1);
+  assert.equal(same[0].type, 'eq');
+  assert.deepEqual(LH_DOC.diffChars('', ''), []);
+});
+
+test('编辑：rev 递增、历史入栈、只改目标块', () => {
+  const doc = LH_DOC.createDoc(minimal);
+  const target = doc.blocks.find((b) => b.type === 'paragraph');
+  const beforeIds = doc.blocks.map((b) => b.id);
+
+  const next = LH_DOC.applyBlockEdit(doc, target.id, '改写后的第一段。', { op: 'expand', ts: 1000 });
+  const changed = LH_DOC.findBlock(next, target.id);
+
+  assert.equal(changed.text, '改写后的第一段。');
+  assert.equal(changed.rev, 1);
+  assert.equal(changed.history.length, 1);
+  assert.equal(changed.history[0].op, 'expand');
+  assert.deepEqual(next.blocks.map((b) => b.id), beforeIds);
+  assert.equal(LH_DOC.findBlock(doc, target.id).text, target.text, '原 doc 不能被修改');
+});
+
+test('编辑：改标题会同步刷新大纲；无变化时返回原对象', () => {
+  const doc = LH_DOC.createDoc(minimal);
+  const h2 = doc.blocks.find((b) => b.type === 'heading' && b.level === 2);
+
+  const next = LH_DOC.applyBlockEdit(doc, h2.id, '新的小节名');
+  const titles = [];
+  const walk = (nodes) => nodes.forEach((n) => { titles.push(n.title); walk(n.children); });
+  walk(next.outline);
+
+  assert.ok(titles.includes('新的小节名'));
+  assert.ok(!titles.includes('小节'));
+  assert.equal(LH_DOC.applyBlockEdit(doc, h2.id, h2.text), doc);
+});
+
+test('编辑：未知块 id 抛错', () => {
+  const doc = LH_DOC.createDoc(minimal);
+  assert.throws(() => LH_DOC.applyBlockEdit(doc, 'b99-99', 'x'), /找不到块/);
+});
+
+test('校验：正常文档通过，重复 id 被拦下', () => {
+  const doc = LH_DOC.createDoc(minimal);
+  assert.deepEqual(LH_DOC.validateDoc(doc), { ok: true, errors: [] });
+
+  const broken = JSON.parse(JSON.stringify(doc));
+  broken.blocks[1].id = broken.blocks[0].id;
+  const result = LH_DOC.validateDoc(broken);
+  assert.equal(result.ok, false);
+  assert.ok(result.errors.some((e) => e.includes('重复')));
+});
+
+test('换行：CRLF 与 CR 都会被归一化', () => {
+  const blocks = LH_DOC.parseMarkdown('# 标题\r\n\r\n第一段\r\n');
+  assert.equal(blocks.length, 2);
+  assert.equal(blocks[0].type, 'heading');
+  assert.equal(blocks[1].type, 'paragraph');
+});

@@ -1,0 +1,157 @@
+# lunheng-article-pipeline bundle patch（DSH 原生插件 v19.27.21）
+#
+# 本文件用 DSH cordis-plugin-include 的 `- insert:` 列表语法在 standard 组合树之上叠加 4 行：
+#   1. **本包入口（自注册行）**：`name: lunheng-article-pipeline` → loader 按包名解析到
+#      `package.json#main`（`lib/index.js`），由它注册技能
+#   2-4. 3 档 subagent 工具（subagent_retrieval / subagent_strong / subagent_audit），按角色能力分模型
+#
+# ⚠️ **第 1 行为什么不能删（v18.0.1 修复）**：官方 `publish.zh.md` 明确——组合包的 patch 必须
+#   **插入一行 `name` = 本包包名**，「插件行按包名而不是相对源码路径引用这个包，这样 Node 的模块
+#   解析才能找到已安装的代码」。**patch 里的行才是会被 import 的东西**；`package.json#main`
+#   不会因为「包被列进 profile 的 bundles」就自动执行。
+#   v18.0.0 删掉旧的 skill-filesystem 挂载行时漏补这一行 → 入口从不被 import → 技能不注册
+#   （实测：组合树中 `name: lunheng-article-pipeline` 行数 = 0，只有三档工具）。已发布版本不可再改，
+#   故以 18.0.1 修复，并由 `tests/bundle-contract.test.mjs` 机械防守。
+#
+# ⚠️ **技能由包入口注册，不再由 provider 挂载（v18.0.0 变更）**：早期版本用一段 `- insert:` 行挂
+#   `@deepseek-ai/dsh-skill-filesystem` 提供者（`customSkillDirs` + `includeDefaultRoots: false`）暴露
+#   技能目录。现在改为：入口 `lib/index.js` 读随包 `skills/lunheng-article-pipeline/SKILL.md`，
+#   经 `ctx.skills.register()` 注册，`resourceBase: { kind: 'directory', path: <包根>/skills/lunheng-article-pipeline }`
+#   指向技能目录（故角色卡/模板/脚本的相对引用在任意 cwd 下都能解析）。由此：
+#     · 本文件**少了一处加载期 `!!js` 求值**（技能路径那处随旧行删除，见下方执行面披露）；
+#     · 不再依赖内部包名 `@deepseek-ai/dsh-skill-filesystem`，也不再需要 `providerName` /
+#       `includeDefaultRoots` / `customSkillDirs` 三项配置（推导与实测记录保留在 CHANGELOG）。
+#
+# DSH 架构要点（v5.5.0+）：
+# - `- id: X`：覆盖已存在 id 的 config（v2.5.2-dsh.0 之前的默认语义，常误用产生"entry not found"警告）
+# - `- insert: - id: X`：新增一行（不覆盖任何东西；DSH 真正推荐的 patch 模式）
+# - 普通行按 id-targeted patch existing row；新增行必须用 - insert: 形式
+#
+# ⚠️ **执行面披露（v2.5.2-dsh.13 新增；v18.2.6 更正计数并复核为 6 处）**：本文件共 **6 处** `!!js` ——
+#   **3 处 `disabled:`（三段分档工具行的行级门控）+ 3 处 `agentOptions:`（各自读 env、未设则返回 undefined）**。
+#   v18.2.6 更正：旧注释（与 `SECURITY.md` 旧版）写「共 3 处（3 处分档 agentOptions）」，**漏算了 3 处 `disabled:`**
+#   ——而 `disabled` 表达式**同样由宿主以完整 Node 权限在加载期求值**（`loader/src/config/entry.ts:104-107`
+#   的 `disabledOf()`），故旧披露把加载期执行面**少报了一半**。计数口径：`^\s*[A-Za-z]+:\s*!!js` 的 YAML 值行。
+#   `!!js` 由宿主进程以完整 Node 权限在**加载期**求值，发生在 agent 沙箱与审批关卡之前——
+#   安装本包即等于允许这些表达式在启动时执行。因此：
+#   - **规则 ⑭ 的允许面**（真源 = `scripts/_lib/cc-rules/docs-version-rules.mjs` 的 `FORBIDDEN` 补集）：未命中 `getBuiltinModule` / `child_process` / `require(` / `import(` / `eval(` / `new Function` / `node:` / `fs.` 的表达式**均允许**——含 `process.env.*`、`baseUrl`、全局 `URL`、`process.platform`（v18.99.0 更正：旧文把**本包用到的子集**写成全局排他断言，比实现窄、与规则 ⑭ 冲突——反哺报告 N1）；
+#   - **本包当前实际只用到** `process.env.*` 与全局 `Object.assign`（v18.0.0 删除 skill-filesystem 挂载行后，技能路径那处 `baseUrl` 求值随之移除）——这是**本包的选择**，不是规则的限制；
+#   - **禁止** `getBuiltinModule` / `child_process` / `require(` / `import(` / `eval(` / `new Function` / `fs.` / `node:`（CI 红线：consistency-check 规则 ⑭）；
+#   - 改本文件等同于改交付物的信任边界，须主人 review。
+#   - **agentOptions 取值语义已实测**（v2.5.2-dsh.17，用宿主 schemastery 3.18.2 + 与 Config 同构的 schema）：
+#     `{provider: undefined, model: undefined}` ✓ 通过（规范化为 `{}`）、只给 `model` ✓ 通过、整块 `undefined` ✓ 通过。
+#     故本文件采用「未设即 undefined」形态，避免传空对象触发 provider 的 agentOptions 能力门。
+
+# ── 1. 本包入口（自注册行；id 用包名，便于其他层按 id 覆盖本行 config）──────────
+# v18.2.6：本行现在**有 Config 了**（`lib/index.js` 的 `Config`）。可在此按需覆盖，例如：
+#   - id: lunheng-article-pipeline
+#     name: lunheng-article-pipeline
+#     config: { quiet: true, scriptTimeoutMs: 180000 }
+# 非法配置会在**加载期**响亮失败（Cordis 的 standard-schema 校验），不会静默回落到默认值。
+- insert:
+    - id: lunheng-article-pipeline
+      name: lunheng-article-pipeline
+
+# ── 分档闸门（v18.2.6 改为「显式开启才挂载」）───────────────────────────────
+# 为什么改（第三方审计 P2-19）：旧表达式只在 `LUNHENG_TIERING=off` 时禁用三行，于是
+#   **任何装了本包的人都默认多出 3 个工具**；而三行的 `agentOptions` 在全继承形态下返回 `undefined`，
+#   即这三个工具与内置 `subagent` **完全同义**——每会话白付 3 份工具 schema（文档自己实测「工具数恒为 29」）。
+# 新口径（**默认关，配置即开**，且完全向后兼容既有可用配置）：
+#   · 未设任何 LUNHENG_* → **三行不装载**（默认零成本）；
+#   · 设了任一档的 PROVIDER/MODEL → 自动装载（旧用户「设了模型就生效」的行为不变）；
+#   · `LUNHENG_TIERING=on|1|true` → 显式装载（全继承形态下也可挂，便于先验证工具是否可见）；
+#   · `LUNHENG_TIERING=off` → 强制不装载（优先级最高，与旧语义一致）。
+# 该表达式对三行**完全同形**（同一份判定），故三行同进同退：要么三档工具都在，要么都不在。
+
+# ── 2. 检索档 subagent（T1/T2/T3 便宜快）────────────────────────────────
+# v2.5.2-dsh.17 改写（字段独立 + 一键退路 + 不写死任何厂商默认）：
+#   · **字段独立**：只给 `LUNHENG_RETRIEVAL_MODEL` 即可（`provider` 由 dsh-subagent 的
+#     `resolveChildAgentOptions` 逐字段继承父级）——跨 provider 才需同时给 `_PROVIDER`；
+#   · **未设 = 整块 undefined**：不传 `{}`（避免无谓触发 provider 的 agentOptions 能力门），子代理全继承会话模型；
+#   · **一键退路**：`LUNHENG_TIERING=off` → 三档全部 undefined（即便其它 LUNHENG_* 已设）；
+#   · **不写死厂商默认**：宿主无模型级回退，写错模型 = 该档工具直接不可用；正确模型请用
+#     `node scripts/model-routing.mjs` 按本机实况生成（见 references/_shared/模型路由.md）。
+- insert:
+    - id: tool-subagent-retrieval
+      name: '@deepseek-ai/dsh-tool-subagent'
+      # v18.0.5（第三方审计 P2-12）：`LUNHENG_TIERING=off` 此前只让 agentOptions 变 undefined，
+      #   **三行仍挂在组合树里**（实测每个会话的工具数恒为 29）——用户以为关了，其实只是"不分档但仍多 3 个工具"。
+      #   官方支持**行级**门控，故加这一行。
+      #   ✅ **v18.2.4 已由宿主源码证实**（此前 v18.0.5 只能标注「未验证」——因 `--dump-config` 只打印
+      #   声明行，判定实验「改成恒真后 dump 里三行依旧在」证明的是 dump 不反映裁剪，不是键无效）：
+      #     · `disabled` 是 loader 的**一等选项**：`@deepseek-ai/cordis-plugin-loader` 的
+      #       `src/config/entry.ts:19` 声明 `disabled?: boolean | null`；
+      #     · `disabledOf()`（同文件 :104-107）对 `!!js` 形求值——
+      #       `isJsExpr(options.disabled) ? Boolean(this.evaluate(options.disabled.__jsExpr)) : Boolean(options.disabled)`，
+      #       即「表达式求值为假 = 该行禁用」，判定只取决于表达式取值本身；
+      #     · `refresh()`（:124-128）首行即 `if (this.disabled) return` → **不进 init，行不装载**；
+      #     · `update()`（:181-189）在 `_disabled(candidate)` 为真时 `_dispose(previous)` → 热更新该键
+      #       会**主动卸载**已装载的 fiber（不是只对新会话生效）。
+      #   宿主自用先例（同键同形）：DSH Desktop 随包的 `cordis.patch.yml`
+      #   —— `disabled: !!js process.platform === 'linux'`。
+      #   ⚠️ **残留不确定（如实保留）**：以上证明的是「loader 按该键裁剪行」；**本机 `--dump-config` 仍只
+      #   打印声明行**，且 DSH Desktop 的 dsh shim 硬编码 DSH_HOME、无法用干净 profile 实测组合树，
+      #   故「off 时工具数是否真的少 3」仍需在能起 headless 的环境核对真实工具清单。
+      #   退化行为安全：即便某版本忽略该键，行为与 v18.0.4 一致（三行仍在、模型继承）——不产生错误语义。
+      disabled: !!js "process.env.LUNHENG_TIERING === 'off' || (!process.env.LUNHENG_TIERING && !process.env.LUNHENG_RETRIEVAL_PROVIDER && !process.env.LUNHENG_RETRIEVAL_MODEL && !process.env.LUNHENG_STRONG_PROVIDER && !process.env.LUNHENG_STRONG_MODEL && !process.env.LUNHENG_AUDIT_PROVIDER && !process.env.LUNHENG_AUDIT_MODEL)"
+      config:
+        # ✅ v18.2.4：`provider: spawn` 的**合法性已证实**（v18.0.5 起列为「待问 DSH 官方」的开放问题，现已结案）：
+        #   ① 官方 `config-catalog`（生成自 `packages/subagent/tool-subagent/src/index.ts:48`）的
+        #      `@deepseek-ai/dsh-tool-subagent` Config 注释原文即「The `ctx.subagents` provider name
+        #      to start runs on (e.g. `spawn`, `acp`)」——`spawn` 是被点名的合法取值；
+        #   ② 该名来自 `@deepseek-ai/dsh-subagent-spawn-in-process`：注册名默认 `spawn`
+        #      （`Config = z.object({ providerName: z.string().default('spawn') })`，其 lib/index.js:13 + :42）；
+        #   ③ 本包同时用的 `backgroundMode: continuable` **要求** provider 具备 `prepareContinuable` 能力
+        #      （官方 `subsystems/subagent.zh.md`：缺该方法的 provider 上发起可继续 start 会被拒），
+        #      而该 provider **确有** `prepareContinuable()`（其 lib/index.js:37）→ 能力配对成立。
+        provider: spawn
+        toolName: subagent_retrieval
+        backgroundMode: continuable
+        agentOptions: !!js "(e => { const p = e.LUNHENG_RETRIEVAL_PROVIDER, m = e.LUNHENG_RETRIEVAL_MODEL; if (e.LUNHENG_TIERING === 'off' || (!p && !m)) return undefined; return Object.assign({}, p ? { provider: p } : {}, m ? { model: m } : {}); })(process.env)"
+
+# ── 3. 强推理档 subagent（T4 分析 / T5 写作）─────────────────────────────
+- insert:
+    - id: tool-subagent-strong
+      name: '@deepseek-ai/dsh-tool-subagent'
+      disabled: !!js "process.env.LUNHENG_TIERING === 'off' || (!process.env.LUNHENG_TIERING && !process.env.LUNHENG_RETRIEVAL_PROVIDER && !process.env.LUNHENG_RETRIEVAL_MODEL && !process.env.LUNHENG_STRONG_PROVIDER && !process.env.LUNHENG_STRONG_MODEL && !process.env.LUNHENG_AUDIT_PROVIDER && !process.env.LUNHENG_AUDIT_MODEL)"
+      config:
+        provider: spawn
+        toolName: subagent_strong
+        backgroundMode: continuable
+        agentOptions: !!js "(e => { const p = e.LUNHENG_STRONG_PROVIDER, m = e.LUNHENG_STRONG_MODEL; if (e.LUNHENG_TIERING === 'off' || (!p && !m)) return undefined; return Object.assign({}, p ? { provider: p } : {}, m ? { model: m } : {}); })(process.env)"
+
+# ── 4. 顶配档 subagent（T6 批判 / T7 审计 / T9 审稿 / G14 检测）────────────
+- insert:
+    - id: tool-subagent-audit
+      name: '@deepseek-ai/dsh-tool-subagent'
+      disabled: !!js "process.env.LUNHENG_TIERING === 'off' || (!process.env.LUNHENG_TIERING && !process.env.LUNHENG_RETRIEVAL_PROVIDER && !process.env.LUNHENG_RETRIEVAL_MODEL && !process.env.LUNHENG_STRONG_PROVIDER && !process.env.LUNHENG_STRONG_MODEL && !process.env.LUNHENG_AUDIT_PROVIDER && !process.env.LUNHENG_AUDIT_MODEL)"
+      config:
+        provider: spawn
+        toolName: subagent_audit
+        backgroundMode: continuable
+        agentOptions: !!js "(e => { const p = e.LUNHENG_AUDIT_PROVIDER, m = e.LUNHENG_AUDIT_MODEL; if (e.LUNHENG_TIERING === 'off' || (!p && !m)) return undefined; return Object.assign({}, p ? { provider: p } : {}, m ? { model: m } : {}); })(process.env)"
+
+# ── 5. 标准（DSH 默认）— 论衡的 preset 落地说明（本段无 patch 行）─────────
+# 本段为说明性注释，不含 patch 行。
+# ✅ 命名状态（v19.0.0 更新；v18.99.0 曾为「命名限定」）：论衡**有**一份合法 preset 目录 = `examples/preset/`。
+#    官方判定 preset 的依据 = 目录内含组合文件 `agent.cordis.yml`
+#    （`dsh-agent-presets/lib/types/discovery.js` 的 `COMPOSITION_FILE`；缺该文件的目录按官方诊断
+#    「still occupies the id」——占了 id 但加载不了）。v18.61.0–18.99.0 期间那份组合文件叫
+#    `agent-tiered/cordis.yml`，**名字不落在契约上** ⇒ 当时「本包没有可加载的 preset 目录」是对的（反哺报告 N3）；
+#    v19.0.0 改名到 `agent.cordis.yml`，契约面闭合。注意：`examples/preset/` 在 **node_modules 内**，
+#    DSH 只扫它配置的 preset 根 ⇒ 要**放进/软链到你的 preset 根**才生效（本包不自动注册预设根）。
+#    **预设不携带技能**（刻意决定）：技能始终由包入口 `ctx.skills.register()` 注册（runtime rank 250），
+#    不做 `customSkillDirs`/`baseUrl` 携带——双注册会**静默**由 250 压过 300，且两处正文可能漂移；理由见
+#    `examples/preset/agent.cordis.yml` 头注释。
+# ✅ 技能可用性验证：① `tests/bundle-contract.test.mjs` 断言本文件必须插入一行
+#    `name` = 包名（v18.0.0 缺陷的机械防线）；② `tests/entry.test.mjs` 用最小 ctx 真执行
+#    `apply`，断言注册字段与 `resourceBase` 下的 SKILL.md / references / scripts 齐备；
+#    ③ 发布后用一次性 profile 实测组合树中出现 `name: lunheng-article-pipeline` 行。
+# DSH 默认包含 dsh-base / dsh-web-app / dsh-agent-presets/standard；
+# 论衡不重写 standard 全部内容，只通过上述 insert: 列表叠加分档 subagent 工具。
+# examples/preset/ 目录现有 **3 个条目**：`preset.yml`（分档说明）+ `README.md`（安装指南）+
+#  `agent.cordis.yml`（v18.61.0/H6 落地、v19.0.0 改名为契约名的**组合配置**，随包发布），见该目录 README §6。
+#  早期版本的同名文件（standard 全量副本，~16KB）曾删除——
+#  DSH v5.5.0+ 的 cordis-plugin-include 用 patch 增量叠加，不再需要"凑出有效"副本（故现文件只含三条 `- insert:` 行）。
+#  （沿革：v18.99.0 本段旧文写「目录只保留 preset.yml + README.md」，漏了 H6 的配置片段；同版已更正为 3 条目，
+#   v19.0.0 续把该条目的**文件名**更正到契约名。）

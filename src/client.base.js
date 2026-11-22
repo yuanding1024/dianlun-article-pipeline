@@ -2448,7 +2448,7 @@ function PluginInfo(props) {
             return scope.slots.register({ name: 'sidebar.panellist', id: PANEL_ID, order: 60, label: function () { return t('panel.label'); } }, function (props) { return h(PanelIcon, Object.assign({}, props, { ctx: scope })); });
           });
           var b = scope.slots.inject('main', function () {
-            return scope.slots.register({ name: 'main', key: PANEL_ID }, function (props) { return h(Panel, Object.assign({}, props, { ctx: scope })); });
+            return scope.slots.register({ name: 'main', key: PANEL_ID }, function (props) { return h(LHMainView, Object.assign({}, props, { ctx: scope })); });
           });
           if (typeof a === 'function' && typeof b === 'function') SEATS.main = true;
           // ③ 开工台（v19.0.0 §4.2）：注册到 `conversation.input.dock`（**session 域** list 席位，
@@ -2463,7 +2463,7 @@ function PluginInfo(props) {
               return scope.slots.register({
                 name: 'conversation.input.dock', id: 'lunheng-workbench', order: 40,
                 inject: function (sessionId) { return { sessionId: sessionId }; },
-              }, function (props) { return h(Workbench, Object.assign({}, props, { ctx: scope })); });
+              }, function (props) { return h(LHConsole, Object.assign({}, props, { ctx: scope })); });
             });
             if (typeof c === 'function') SEATS.dock = true;
           } catch (e2) {
@@ -2486,6 +2486,18 @@ function PluginInfo(props) {
         SEATS.error = '主面板注册失败：' + (e && e.message ? e.message : String(e));
         console.error('[lunheng-panel]', SEATS.error);
       }
+      // v20 阶段 3：拿 layout 服务，仅用于「生成初稿后自动打开手术台」。
+      //   **可选**：老宿主没有 layout 时整个回调不执行，L1 仍能生成，只是要在提示里
+      //   让主人点左侧栏图标。绝不让它成为面板/控制台的前置依赖。
+      try {
+        ctx.inject(['layout'], function (lscope) {
+          try {
+            if (typeof LH_L1 !== 'undefined' && LH_L1 && typeof LH_L1.setLayout === 'function') {
+              LH_L1.setLayout((lscope && (lscope.layout || (lscope.get && lscope.get('layout')))) || null);
+            }
+          } catch (e6) { /* 注入片段缺失时不影响面板 */ }
+        });
+      } catch (e5) { /* 无 layout：L1 生成后提示手动打开 */ }
 
       // ② 右栏 tab（**可选**：官方契约见 `docs/subsystems/sidebar-right.zh.md` §Tab 类型注册；
       //   本机客户端服务目录里没有 `sidebarRightTabs` / `sidebarRight` —— `ctx.inject` 会一直等待，

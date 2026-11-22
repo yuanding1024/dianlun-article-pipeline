@@ -52,6 +52,7 @@
     "docs/faq.md",
     "docs/troubleshooting.md",
     "docs/quick-facts.md",
+    "docs/模型桥.md",
     "examples",
     "!skills/lunheng-commands/tests",
     "!skills/lunheng-commands/package.json",

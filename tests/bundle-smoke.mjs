@@ -41,5 +41,9 @@ const mod = loaded.factory((name) => {
 assert.equal(typeof mod.apply, 'function', 'exports.apply 必须是函数');
 assert.ok(mod.__panel && typeof mod.__panel === 'object', 'exports.__panel 应存在');
 assert.match(source, /var LH_DOC = \(function/, '文档模型应被注入到 factory 作用域');
+assert.ok(mod.__v20 && mod.__v20.LH_L1, 'L1 核心应被注入并导出');
+assert.equal(mod.__v20.LH_L1.SCENARIOS.length, 5);
+assert.equal(typeof mod.__v20.LHConsole, 'function');
+assert.equal(typeof mod.__v20.LHMainView, 'function');
 
-console.log('bundle smoke OK:', loaded.id, '· apply:', typeof mod.apply, '· 面板导出:', Object.keys(mod.__panel).length, '项');
+console.log('bundle smoke OK:', loaded.id, '· apply:', typeof mod.apply, '· 面板导出:', Object.keys(mod.__panel).length, '项', '· v20 导出:', Object.keys(mod.__v20).length, '项');

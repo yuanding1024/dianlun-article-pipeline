@@ -7,14 +7,18 @@ import { join } from 'node:path';
 
 import {
   EDIT_ROUTE,
+  DRAFT_SCENARIOS,
   createEditHandler,
   registerEditRoute,
   resolveCredentials,
   buildMessages,
+  buildDraftMessages,
+  echoDraft,
   echoTransform,
   parseSseDataLine,
   redact,
   validateEditPayload,
+  validateDraftPayload,
   isEditEnabled,
   sseFrame,
 } from '../lib/edit.mjs';
@@ -55,6 +59,14 @@ const HEADERS = { 'content-type': 'application/json', 'x-lunheng-edit': '1' };
 
 function post(base, body, extraHeaders = {}) {
   return fetch(base + '/edit', {
+    method: 'POST',
+    headers: { ...HEADERS, ...extraHeaders },
+    body: JSON.stringify(body),
+  });
+}
+
+function postDraft(base, body, extraHeaders = {}) {
+  return fetch(base + '/draft', {
     method: 'POST',
     headers: { ...HEADERS, ...extraHeaders },
     body: JSON.stringify(body),
@@ -340,4 +352,108 @@ test('挂载：Config.edit=false 时不注册任何路由', () => {
     if (prev === undefined) delete process.env.LUNHENG_EDIT;
     else process.env.LUNHENG_EDIT = prev;
   }
+});
+
+// ── Level 1：快速初稿（/draft）────────────────────────────────────────────────
+
+test('status：披露 /draft 与五个场景', async () => {
+  await withServer({ cfg: { editProvider: 'echo' }, env: {} }, async (base) => {
+    const body = await (await fetch(base + '/status', { headers: { 'x-lunheng-edit': '1' } })).json();
+    assert.ok(body.endpoints.includes('/draft'));
+    assert.deepEqual(body.draft.scenarios.sort(), Object.keys(DRAFT_SCENARIOS).sort());
+    assert.equal(body.draft.minWords, 300);
+    assert.equal(body.draft.maxWords, 20000);
+  });
+});
+
+test('draft：echo 流给出 Markdown 初稿，start.kind = draft', async () => {
+  await withServer({ cfg: { editProvider: 'echo' }, echoDelayMs: 0, env: {} }, async (base) => {
+    const res = await postDraft(base, { scenario: 'course', topic: '短视频与深度阅读', words: 3000 });
+    assert.equal(res.status, 200);
+
+    const events = parseSse(await res.text());
+    assert.equal(events[0].event, 'start');
+    assert.equal(events[0].data.kind, 'draft');
+    assert.equal(events[0].data.scenario, 'course');
+
+    const done = events.find((e) => e.event === 'done');
+    assert.ok(done, '必须有 done 事件');
+    assert.match(done.data.text, /^# 短视频与深度阅读/);
+    assert.ok(done.data.chars > 20);
+  });
+});
+
+test('draft：非法场景 / 短题目 / 越界字数都 400', async () => {
+  await withServer({ cfg: { editProvider: 'echo' }, env: {} }, async (base) => {
+    assert.equal((await postDraft(base, { scenario: 'nope', topic: '题目', words: 3000 })).status, 400);
+    assert.equal((await postDraft(base, { scenario: 'course', topic: 'x', words: 3000 })).status, 400);
+    assert.equal((await postDraft(base, { scenario: 'course', topic: '题目', words: 100 })).status, 400);
+    assert.equal((await postDraft(base, { scenario: 'course', topic: '题目', words: 3000.5 })).status, 400);
+  });
+});
+
+test('draft：DeepSeek 协议用假 fetch 验证（提示词 / 目标字数 / 防编造）', async () => {
+  const keyFile = tmpFile('creds-draft.json', JSON.stringify({
+    apiKey: 'sk-draft-1234567890',
+    baseUrl: 'https://api.deepseek.com',
+    model: 'deepseek-chat',
+  }));
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push({ url, auth: init.headers.authorization, body: JSON.parse(init.body) });
+    const sse = 'data: {"choices":[{"delta":{"content":"# 生成结果"}}]}\n\ndata: [DONE]\n\n';
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(sse));
+        controller.close();
+      },
+    });
+    return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  };
+
+  try {
+    await withServer({ cfg: { editProvider: 'deepseek' }, env: {}, keyFile, fetchImpl }, async (base) => {
+      const res = await postDraft(base, {
+        scenario: 'review',
+        topic: '短视频与深度阅读',
+        words: 4000,
+        requirements: '必须包含研究方法',
+      });
+      assert.equal(res.status, 200);
+      const events = parseSse(await res.text());
+      assert.equal(events.find((e) => e.event === 'done').data.text, '# 生成结果');
+
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].url, 'https://api.deepseek.com/chat/completions');
+      assert.equal(calls[0].body.stream, true);
+      const system = calls[0].body.messages[0].content;
+      const user = calls[0].body.messages[1].content;
+      assert.match(system, /不得编造/);
+      assert.match(user, /文献综述/);
+      assert.match(user, /目标字数：4000/);
+      assert.match(user, /必须包含研究方法/);
+    });
+  } finally {
+    cleanupTmp();
+  }
+});
+
+test('draft 纯函数：校验 / 提示词 / echo 样本', () => {
+  const ok = validateDraftPayload({ scenario: 'course', topic: '题目', words: 3000, requirements: '要求' });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.value.requirements, '要求');
+
+  assert.equal(validateDraftPayload({ scenario: 'course', topic: '题目', words: 299 }).ok, false);
+  assert.equal(validateDraftPayload({ scenario: 'course', topic: '题目', words: 20001 }).ok, false);
+  assert.equal(validateDraftPayload({ scenario: 'course', topic: '  ', words: 3000 }).ok, false);
+
+  const msgs = buildDraftMessages({ scenario: 'wechat', topic: '标题', words: 1200, requirements: '' });
+  assert.match(msgs[0].content, /不得编造/);
+  assert.match(msgs[1].content, /公众号长文/);
+  assert.match(msgs[1].content, /1200 字/);
+
+  const sample = echoDraft({ scenario: 'course', topic: '标题', words: 3000 });
+  assert.match(sample, /^# 标题/);
+  assert.match(sample, /课程论文/);
+  assert.equal(Object.keys(DRAFT_SCENARIOS).length, 5);
 });

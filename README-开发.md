@@ -29,18 +29,19 @@ lunheng/
 # ① 改完 src/ 后重新生成 lib/client.js
 node build/build-client.mjs
 
-# ② 跑文档模型单测
+# ② 跑单测 + 产物冒烟
 node tests/doc-model.test.mjs
+node tests/bundle-smoke.mjs
 # 测试变多后可用：node --test --test-isolation=none tests/*.test.mjs
 
 # ③ 装进当前 DSH（会先备份到 dev/backup/，然后重启 DSH 生效）
-pwsh -File dev/install-client.ps1
+powershell -File dev/install-client.ps1
 ```
 
 回滚到上一次安装前：
 
 ```powershell
-pwsh -File dev/install-client.ps1 -Restore
+powershell -File dev/install-client.ps1 -Restore
 ```
 
 发布前校验「产物是否和源码同步」：

@@ -5,8 +5,8 @@
 # 每次覆盖都会先把目标文件备份到 dev/backup/，可随时 -Restore 回滚。
 #
 # 用法：
-#   pwsh -File dev/install-client.ps1
-#   pwsh -File dev/install-client.ps1 -Restore
+#   powershell -File dev/install-client.ps1
+#   powershell -File dev/install-client.ps1 -Restore
 #
 # 说明：脚本本身不改任何 DSH 配置，只做文件复制。
 

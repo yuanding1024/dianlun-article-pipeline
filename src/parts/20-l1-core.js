@@ -1,27 +1,98 @@
-/* 20-l1-core.js — Level 1 的纯逻辑、草稿仓库与 SSE 客户端
+/* 20-l1-core.js — Level 1 的纯逻辑、草稿仓库、SSE 客户端与分块改写状态机
  *
  * 这一层刻意不碰 React：场景表、校验、请求体、Markdown 清洗、Block 落地、localStorage 仓库，
- * 全部可单测。UI（30-l1-console.js）只负责把状态画出来。
+ * 全部可单测。UI（30-l1-console.js / 40-doc-view.js）只负责把状态画出来。
  *
  * 关键设计（对应主人 2026-11-22 的提问）：
  *   模型输出 **Markdown**，本文件立刻用 LH_DOC.createDoc() 转成 **Block 文档**。
  *   所以「L1 产物是 Block 模型」成立，但**不要求模型直接吐 JSON**——长文 JSON 的转义、
  *   截断与修复成本远高于 Markdown，而 Block 才是内部唯一真源。
+ *
+ * 阶段 4 追加：分块改写的按块状态机（streamEdit / cancelEdit / rejectEdit / acceptEdit 占位）。
+ *   状态真源在这里，UI 只订阅；单块失败/取消不污染其他块，接受写回留到阶段 5。
  */
 var LH_L1 = (function () {
   'use strict';
 
+  var DEFAULT_TONE = 'plain';
+  var DEFAULT_MODEL = 'deepseek';
+
   var SCENARIOS = [
-    { code: 'course', label: '课程论文', words: 3000 },
-    { code: 'review', label: '文献综述', words: 4000 },
-    { code: 'proposal', label: '开题报告', words: 2500 },
-    { code: 'contest', label: '竞赛文书', words: 1500 },
-    { code: 'wechat', label: '公众号长文', words: 1200 },
+    // 思政思想类
+    { code: 'thought_report', label: '思想汇报', words: 2000, group: 'ideology' },
+    { code: 'league_day_notes', label: '团日心得', words: 1200, group: 'ideology' },
+    { code: 'party_class_notes', label: '党课心得', words: 1500, group: 'ideology' },
+    // 学习心得类
+    { code: 'study_notes', label: '学习心得', words: 1500, group: 'study' },
+    { code: 'book_review', label: '读后感', words: 1500, group: 'study' },
+    { code: 'viewing_notes', label: '观后感', words: 1500, group: 'study' },
+    // 学业论文类
+    { code: 'course', label: '课程论文', words: 3000, group: 'paper' },
+    { code: 'abstract', label: '论文摘要', words: 800, group: 'paper' },
+    { code: 'proposal', label: '开题报告', words: 2500, group: 'paper' },
+    { code: 'review', label: '文献综述', words: 4000, group: 'paper' },
+    { code: 'thesis', label: '毕业论文', words: 12000, group: 'paper' },
+    { code: 'final_paper', label: '结课论文', words: 3000, group: 'paper' },
+    // 学业报告类
+    { code: 'lab_report', label: '实验报告', words: 2500, group: 'report' },
+    { code: 'training_report', label: '实训报告', words: 2500, group: 'report' },
+    // 实习实践类
+    { code: 'internship_weekly', label: '实习周记', words: 800, group: 'practice' },
+    { code: 'internship_summary', label: '实习总结', words: 2500, group: 'practice' },
+    { code: 'practice_report', label: '实践报告', words: 3000, group: 'practice' },
+    // 演讲发言类
+    { code: 'speech', label: '发言稿', words: 1200, group: 'speech' },
+    { code: 'campaign_speech', label: '竞选稿', words: 1000, group: 'speech' },
+    { code: 'self_intro', label: '自我介绍', words: 800, group: 'speech' },
+    // 校园活动类
+    { code: 'event_plan', label: '活动策划书', words: 2000, group: 'campus' },
+    { code: 'event_summary', label: '活动总结', words: 1500, group: 'campus' },
+    { code: 'retro_report', label: '复盘报告', words: 2000, group: 'campus' },
+    // 申请公文类
+    { code: 'application_letter', label: '申请书', words: 1000, group: 'official' },
+    { code: 'leave_request', label: '请假条', words: 300, group: 'official' },
+    { code: 'thank_you_letter', label: '感谢信', words: 600, group: 'official' },
+    { code: 'campus_official', label: '校园公文', words: 1000, group: 'official' },
+    // 其他/通用
+    { code: 'other', label: '其他/通用', words: 1000, group: 'general' },
+    { code: 'contest', label: '竞赛文书', words: 1500, group: 'general' },
+    { code: 'wechat', label: '公众号长文', words: 1200, group: 'general' },
   ];
+
+  var SCENARIO_GROUPS = [
+    { label: '思政思想类', codes: ['thought_report', 'league_day_notes', 'party_class_notes'] },
+    { label: '学习心得类', codes: ['study_notes', 'book_review', 'viewing_notes'] },
+    { label: '学业论文类', codes: ['course', 'abstract', 'proposal', 'review', 'thesis', 'final_paper'] },
+    { label: '学业报告类', codes: ['lab_report', 'training_report'] },
+    { label: '实习实践类', codes: ['internship_weekly', 'internship_summary', 'practice_report'] },
+    { label: '演讲发言类', codes: ['speech', 'campaign_speech', 'self_intro'] },
+    { label: '校园活动类', codes: ['event_plan', 'event_summary', 'retro_report'] },
+    { label: '申请公文类', codes: ['application_letter', 'leave_request', 'thank_you_letter', 'campus_official'] },
+    { label: '其他/通用', codes: ['other', 'contest', 'wechat'] },
+  ];
+
+  var TONES = [
+    { code: 'academic', label: '学术严谨' },
+    { code: 'plain', label: '通俗易懂' },
+    { code: 'official', label: '官方正式' },
+    { code: 'humorous', label: '幽默风趣' },
+    { code: 'emotional', label: '情感充沛' },
+  ];
+
+  var MODELS = [
+    { code: 'deepseek', label: 'DeepSeek', model: 'deepseek-chat' },
+    { code: 'kimi', label: 'Kimi', model: 'moonshot-v1-8k' },
+  ];
+
+  var MAX_REQUIREMENTS = 5000;
+  var MIN_WORDS = 300;
+  var MAX_WORDS = 20000;
 
   var LS_CFG = 'lunheng.l1.cfg';
   var LS_CONSENT = 'lunheng.l1.consent';
   var LS_DOC = 'lunheng.v20.doc';
+  var DOC_ROUTE = '/lunheng-doc';
+  var AUTOSAVE_MS = 2000;
   var PANEL_KEY = typeof PANEL_ID !== 'undefined' ? PANEL_ID : 'lunheng-run';
   var canUseStorage = typeof window !== 'undefined' && !!window.localStorage;
   var memory = {};
@@ -54,8 +125,29 @@ var LH_L1 = (function () {
     return null;
   }
 
+  function scenarioGroupByLabel(label) {
+    for (var i = 0; i < SCENARIO_GROUPS.length; i++) {
+      if (SCENARIO_GROUPS[i].label === label) return SCENARIO_GROUPS[i];
+    }
+    return null;
+  }
+
+  function toneByCode(code) {
+    for (var i = 0; i < TONES.length; i++) {
+      if (TONES[i].code === code) return TONES[i];
+    }
+    return null;
+  }
+
+  function modelByCode(code) {
+    for (var i = 0; i < MODELS.length; i++) {
+      if (MODELS[i].code === code) return MODELS[i];
+    }
+    return null;
+  }
+
   function defaults() {
-    return { scenario: 'course', topic: '', words: 3000, requirements: '' };
+    return { scenario: 'course', tone: DEFAULT_TONE, model: DEFAULT_MODEL, topic: '', words: 3000, requirements: '' };
   }
 
   function loadCfg() {
@@ -66,10 +158,12 @@ var LH_L1 = (function () {
       var parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== 'object') return cfg;
       if (scenarioByCode(parsed.scenario)) cfg.scenario = parsed.scenario;
+      if (toneByCode(parsed.tone)) cfg.tone = parsed.tone;
+      if (modelByCode(parsed.model)) cfg.model = parsed.model;
       if (typeof parsed.topic === 'string') cfg.topic = parsed.topic.slice(0, 200);
       var words = Number(parsed.words);
-      if (Number.isFinite(words)) cfg.words = Math.min(20000, Math.max(800, Math.round(words)));
-      if (typeof parsed.requirements === 'string') cfg.requirements = parsed.requirements.slice(0, 2000);
+      if (Number.isFinite(words)) cfg.words = Math.min(MAX_WORDS, Math.max(MIN_WORDS, Math.round(words)));
+      if (typeof parsed.requirements === 'string') cfg.requirements = parsed.requirements.slice(0, MAX_REQUIREMENTS);
     } catch { /* 坏存档：回落默认，不阻断 UI */ }
     return cfg;
   }
@@ -78,9 +172,11 @@ var LH_L1 = (function () {
     try {
       lsSet(LS_CFG, JSON.stringify({
         scenario: cfg.scenario,
+        tone: cfg.tone,
+        model: cfg.model,
         topic: String(cfg.topic || '').slice(0, 200),
         words: Number(cfg.words) || 3000,
-        requirements: String(cfg.requirements || '').slice(0, 2000),
+        requirements: String(cfg.requirements || '').slice(0, MAX_REQUIREMENTS),
       }));
     } catch { /* noop */ }
   }
@@ -95,19 +191,24 @@ var LH_L1 = (function () {
 
   function validate(cfg) {
     if (!cfg || !scenarioByCode(cfg.scenario)) return '请选择写作场景';
+    if (cfg.tone && !toneByCode(cfg.tone)) return '请选择语气';
+    if (cfg.model && !modelByCode(cfg.model)) return '请选择模型';
     var topic = String(cfg.topic || '').trim();
     var topicChars = Array.from(topic).length;
     if (topicChars < 2) return '题目至少 2 个字';
     if (topicChars > 200) return '题目不要超过 200 字';
     var words = Number(cfg.words);
-    if (!Number.isInteger(words) || words < 800 || words > 20000) return '字数需在 800–20000 之间';
-    if (String(cfg.requirements || '').length > 2000) return '补充要求不要超过 2000 字';
+    if (!Number.isInteger(words) || words < MIN_WORDS || words > MAX_WORDS) return '字数需在 ' + MIN_WORDS + '–' + MAX_WORDS + ' 之间';
+    var reqChars = Array.from(String(cfg.requirements || '')).length;
+    if (reqChars > MAX_REQUIREMENTS) return '详细要求不要超过 ' + MAX_REQUIREMENTS + ' 字';
     return null;
   }
 
   function buildDraftRequest(cfg) {
     return {
       scenario: cfg.scenario,
+      tone: toneByCode(cfg.tone) ? cfg.tone : DEFAULT_TONE,
+      model: modelByCode(cfg.model) ? cfg.model : DEFAULT_MODEL,
       topic: String(cfg.topic || '').trim(),
       words: Number(cfg.words),
       requirements: String(cfg.requirements || '').trim(),
@@ -163,6 +264,9 @@ var LH_L1 = (function () {
       project: meta.project || '',
       title: '',
       scenario: meta.scenario || '',
+      tone: meta.tone || '',
+      model: meta.model || '',
+      requirements: String(meta.requirements || ''),
       words: Number(meta.words) || 0,
       lang: 'zh',
       updatedAt: Date.now(),
@@ -187,7 +291,134 @@ var LH_L1 = (function () {
   }
 
   function saveDoc(doc) {
+    // localStorage 仅作**降级备份**；主存储是宿主 /lunheng-doc（见下）。
     try { lsSet(LS_DOC, JSON.stringify(doc)); } catch { /* 配额：内存里仍有一份 */ }
+  }
+
+  // ── 阶段 6：宿主本地文稿仓库（run/<projectId>/doc.json）────────────────────
+  var autosaveTimer = null;
+  var autosaveBusy = false;
+  var autosavePending = false;
+  var saveState = { state: 'idle', error: null, at: 0 };
+  var saveListeners = [];
+
+  function makeProjectId() {
+    var d = new Date();
+    function p(n) { return (n < 10 ? '0' : '') + n; }
+    return String(d.getFullYear()) + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes());
+  }
+
+  function docApi(path, options) {
+    var opts = options || {};
+    var headers = { 'x-lunheng-doc': '1' };
+    if (opts.body) headers['content-type'] = 'application/json';
+    return fetch(DOC_ROUTE + path, {
+      method: opts.method || 'GET',
+      headers: headers,
+      body: opts.body ? JSON.stringify(opts.body) : undefined,
+    }).then(function (res) {
+      return res.json().catch(function () { return null; }).then(function (body) {
+        if (!res.ok) {
+          var err = new Error((body && body.error && body.error.message) || ('HTTP ' + res.status));
+          err.code = (body && body.error && body.error.code) || ('http-' + res.status);
+          throw err;
+        }
+        return body;
+      });
+    });
+  }
+
+  function listDocs() {
+    return docApi('/list', { method: 'GET' }).then(function (body) { return (body && body.docs) || []; });
+  }
+
+  function readDoc(id) {
+    return docApi('/read?id=' + encodeURIComponent(String(id || '')), { method: 'GET' }).then(function (body) {
+      if (!body || !body.doc) throw new Error('返回里没有 doc');
+      var check = LH_DOC.validateDoc(body.doc);
+      if (!check.ok) throw new Error('doc.json 校验失败：' + check.errors.slice(0, 2).join('；'));
+      if (!body.doc.project) body.doc.project = body.id || String(id || '');
+      return body.doc;
+    });
+  }
+
+  function deleteDoc(id) {
+    return docApi('/delete?id=' + encodeURIComponent(String(id || '')), { method: 'POST' });
+  }
+
+  function saveDocRemote(doc) {
+    var id = doc && (doc.project || doc.meta && doc.meta.projectId);
+    if (!id) return Promise.reject(new Error('当前文稿没有 projectId'));
+    return docApi('/save', { method: 'POST', body: { id: id, doc: doc } });
+  }
+
+  function setSaveState(next, error) {
+    saveState = { state: next, error: error || null, at: Date.now() };
+    for (var i = 0; i < saveListeners.length; i++) {
+      try { saveListeners[i](saveState); } catch { /* 单个订阅者失败不阻断 */ }
+    }
+  }
+
+  function subscribeSave(fn) {
+    saveListeners.push(fn);
+    return function () {
+      var idx = saveListeners.indexOf(fn);
+      if (idx >= 0) saveListeners.splice(idx, 1);
+    };
+  }
+
+  function getSaveState() { return saveState; }
+
+  function cancelAutosave() {
+    if (autosaveTimer) {
+      try { clearTimeout(autosaveTimer); } catch { /* noop */ }
+      autosaveTimer = null;
+    }
+  }
+
+  function flushAutosave() {
+    cancelAutosave();
+    if (!currentDoc || !(currentDoc.project || (currentDoc.meta && currentDoc.meta.projectId))) {
+      return Promise.resolve(null);
+    }
+    if (autosaveBusy) { autosavePending = true; return Promise.resolve(null); }
+    autosaveBusy = true;
+    autosavePending = false;
+    var snapshot = currentDoc;
+    setSaveState('saving');
+    return saveDocRemote(snapshot).then(function (res) {
+      setSaveState('saved');
+      return res;
+    }).catch(function (e) {
+      setSaveState('error', e && e.message ? e.message : String(e));
+      return null;
+    }).then(function (res) {
+      autosaveBusy = false;
+      if (autosavePending) {
+        autosavePending = false;
+        return flushAutosave();
+      }
+      return res;
+    });
+  }
+
+  function scheduleAutosave() {
+    if (typeof window === 'undefined' || !currentDoc ||
+      !(currentDoc.project || (currentDoc.meta && currentDoc.meta.projectId))) return;
+    cancelAutosave();
+    autosaveTimer = setTimeout(function () {
+      autosaveTimer = null;
+      flushAutosave();
+    }, AUTOSAVE_MS);
+    setSaveState('pending');
+  }
+
+  // 失去焦点 / 切后台时立刻落盘（浏览器环境；Node 单测没有 window）。
+  if (typeof window !== 'undefined' && window.addEventListener) {
+    try {
+      window.addEventListener('blur', function () { flushAutosave(); });
+      window.addEventListener('pagehide', function () { flushAutosave(); });
+    } catch { /* noop */ }
   }
 
   var currentDoc = loadDoc();
@@ -209,9 +440,27 @@ var LH_L1 = (function () {
     }
   }
 
-  function setDoc(doc) {
+  /**
+   * 换稿 / 清空仓库。
+   * 默认会中止所有在途改写（旧块 id 可能在新稿里指到别的段）；
+   * 阶段 5 的「接受写回」是**同一份稿的块级更新**，必须传 `{keepEdits: true}`，
+   * 否则接受一块会把其余块的 diff 与在途流一起清掉。
+   */
+  function setDoc(doc, options) {
+    if (!(options && options.keepEdits)) resetAllEdits();
     currentDoc = doc || null;
-    if (currentDoc) saveDoc(currentDoc); else lsDel(LS_DOC);
+    if (currentDoc && !currentDoc.project) currentDoc.project = makeProjectId();
+    if (currentDoc) {
+      // localStorage 只作降级备份；主存储由防抖 autosave 写宿主 run/<projectId>/doc.json。
+      saveDoc(currentDoc);
+      if (!options || options.autosave !== false) scheduleAutosave();
+      else cancelAutosave();
+    } else {
+      lsDel(LS_DOC);
+      cancelAutosave();
+      autosavePending = false;
+      setSaveState('idle');
+    }
     emit();
   }
 
@@ -244,6 +493,15 @@ var LH_L1 = (function () {
     var reader = body.getReader();
     var decoder = new TextDecoder('utf-8');
     var buffer = '';
+
+    function stopReader() {
+      // `reader.cancel()` 返回 Promise；流已 error 时它会以同一个错误拒绝，
+      // 不接住就会变成未处理拒绝（取消改写时的 AbortError 正是这么冒出来的）。
+      try {
+        var p = reader.cancel();
+        if (p && typeof p.catch === 'function') p.catch(function () { /* 已中止：忽略 */ });
+      } catch { /* noop */ }
+    }
 
     function dispatch(frame) {
       var lines = frame.split('\n');
@@ -279,8 +537,8 @@ var LH_L1 = (function () {
     }
 
     return pump().then(
-      function () { try { reader.cancel(); } catch { /* noop */ } },
-      function (err) { try { reader.cancel(); } catch { /* noop */ } throw err; },
+      function () { stopReader(); },
+      function (err) { stopReader(); throw err; },
     );
   }
 
@@ -306,13 +564,492 @@ var LH_L1 = (function () {
     return postJson('/draft', buildDraftRequest(cfg), handlers, signal);
   }
 
+  // ── 设置：读取 provider 配置状态 / 写入 Key（Key 只上行，不回显）────────────────
+  function apiRequest(path, options) {
+    var opts = options || {};
+    return fetch('/lunheng-edit' + path, {
+      method: opts.method || 'GET',
+      headers: Object.assign({ 'x-lunheng-edit': '1' }, opts.body ? { 'content-type': 'application/json' } : null),
+      body: opts.body ? JSON.stringify(opts.body) : undefined,
+    }).then(function (res) {
+      return res.json().catch(function () { return null; }).then(function (body) {
+        if (!res.ok) {
+          var err = new Error((body && body.error && body.error.message) || ('HTTP ' + res.status));
+          err.code = (body && body.error && body.error.code) || ('http-' + res.status);
+          throw err;
+        }
+        return body;
+      });
+    });
+  }
+
+  function fetchStatus() {
+    return apiRequest('/status', { method: 'GET' });
+  }
+
+  /** 只发送非空 Key；服务端合并写入，响应里没有 Key 明文。 */
+  function saveKeys(keys) {
+    var body = {};
+    if (keys && typeof keys.deepseek === 'string' && keys.deepseek.trim()) body.deepseek = keys.deepseek.trim();
+    if (keys && typeof keys.kimi === 'string' && keys.kimi.trim()) body.kimi = keys.kimi.trim();
+    return apiRequest('/keys', { method: 'POST', body: body });
+  }
+
+  // ── Level 2 分块改写（阶段 4）──────────────────────────────────────────────
+  // 一次改写 = 一块的独立小状态机：
+  //   idle → requesting → streaming → diff
+  //                         └──────→ error
+  // 状态**只按块保存**，所以单块失败/取消不会污染其它块；UI 订阅一次即可整体重绘。
+  // 真正把结果写回 doc（接受 / 撤销栈）按阶段规划留到阶段 5——本阶段只到 diff。
+
+  var EDIT_STATE = {
+    IDLE: 'idle',
+    REQUESTING: 'requesting',
+    STREAMING: 'streaming',
+    DIFF: 'diff',
+    ERROR: 'error',
+  };
+
+  var EDIT_OPS = [
+    { op: 'expand', label: '扩写', hint: '展开论证、补充细节，不改变原意' },
+    { op: 'condense', label: '精简', hint: '压缩冗余，保留关键信息' },
+    { op: 'academic', label: '学术化', hint: '改为学术书面语，减少口语表达' },
+    { op: 'rewrite', label: '重写', hint: '保持原意，重新组织句式与结构' },
+  ];
+
+  var BLOCK_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+  function editOpByCode(code) {
+    for (var i = 0; i < EDIT_OPS.length; i++) {
+      if (EDIT_OPS[i].op === code) return EDIT_OPS[i];
+    }
+    return null;
+  }
+
+  function editOpLabel(code) {
+    var spec = editOpByCode(code);
+    return spec ? spec.label : '改写';
+  }
+
+  function buildEditRequest(blockId, op, text, style, model) {
+    var spec = editOpByCode(op);
+    if (!spec) throw new Error('未知改写操作：' + op);
+    var id = String(blockId == null ? '' : blockId);
+    if (!BLOCK_ID_RE.test(id)) throw new Error('blockId 非法：' + id);
+    var body = {
+      blockId: id,
+      op: spec.op,
+      text: String(text == null ? '' : text),
+      model: modelByCode(model) ? model : DEFAULT_MODEL,
+    };
+    var s = String(style == null ? '' : style).trim();
+    if (s) body.style = s.slice(0, 60);
+    return body;
+  }
+
+  var editStates = Object.create(null);
+  var editControllers = Object.create(null);
+  var editListeners = [];
+  // 阶段 5：按块保存「接受写回」前的旧文本快照；每块上限 UNDO_LIMIT。
+  var undoStacks = Object.create(null);
+  var UNDO_LIMIT = 20;
+
+  function emptyEditState(blockId) {
+    return {
+      blockId: blockId || '',
+      state: EDIT_STATE.IDLE,
+      op: null,
+      source: '',
+      result: '',
+      error: null,
+      code: null,
+      requestId: null,
+      provider: null,
+      startedAt: 0,
+      ms: null,
+      deltas: 0,
+    };
+  }
+
+  function emitEdit(state) {
+    for (var i = 0; i < editListeners.length; i++) {
+      try { editListeners[i](state); } catch { /* 单个订阅者失败不阻断其余 */ }
+    }
+  }
+
+  function getEditState(blockId) {
+    var id = String(blockId == null ? '' : blockId);
+    return editStates[id] || emptyEditState(id);
+  }
+
+  function subscribeEdits(fn) {
+    editListeners.push(fn);
+    return function () {
+      var idx = editListeners.indexOf(fn);
+      if (idx >= 0) editListeners.splice(idx, 1);
+    };
+  }
+
+  function setEdit(blockId, patch) {
+    var id = String(blockId == null ? '' : blockId);
+    var next = Object.assign(emptyEditState(id), editStates[id] || {}, patch);
+    editStates[id] = next;
+    emitEdit(next);
+    return next;
+  }
+
+  function clearEdit(blockId) {
+    var id = String(blockId == null ? '' : blockId);
+    var controller = editControllers[id];
+    if (controller) {
+      // 先断开在途流：否则被丢弃的块会被迟到的 error/stream 事件重新点亮。
+      delete editControllers[id];
+      try { controller.abort(); } catch { /* noop */ }
+    }
+    delete editStates[id];
+    var idle = emptyEditState(id);
+    emitEdit(idle);
+    return idle;
+  }
+
+  /**
+   * 一块的流式改写。返回 Promise：
+   *   · 正常走完（start → delta* → done）resolve；
+   *   · 参数非法 / HTTP 失败 / 网络失败 reject——**错误同时写进该块状态**，UI 看状态即可；
+   *   · 用户取消（cancelEdit）不算失败：resolve，状态回到 idle。
+   */
+  function streamEdit(blockId, op, text, style, model) {
+    var id = String(blockId == null ? '' : blockId);
+    var source = String(text == null ? '' : text);
+
+    if (!BLOCK_ID_RE.test(id)) {
+      var e0 = new Error('streamEdit: blockId 非法');
+      setEdit(id, { state: EDIT_STATE.ERROR, op: op == null ? null : String(op), source: source, error: e0.message, code: 'bad-block-id' });
+      return Promise.reject(e0);
+    }
+    var spec = editOpByCode(op);
+    if (!spec) {
+      var e1 = new Error('未知改写操作：' + op);
+      setEdit(id, { state: EDIT_STATE.ERROR, op: op == null ? null : String(op), source: source, error: e1.message, code: 'bad-op' });
+      return Promise.reject(e1);
+    }
+    if (!source.trim()) {
+      var e2 = new Error('原文不能为空');
+      setEdit(id, { state: EDIT_STATE.ERROR, op: spec.op, source: source, error: e2.message, code: 'empty-text' });
+      return Promise.reject(e2);
+    }
+
+    // 同一块重复点改写：先中止上一单，避免两条流同时回写同一块状态。
+    var previous = editControllers[id];
+    if (previous) {
+      delete editControllers[id];
+      try { previous.abort(); } catch { /* noop */ }
+    }
+
+    var controller = new AbortController();
+    editControllers[id] = controller;
+    var startedAt = Date.now();
+    setEdit(id, {
+      state: EDIT_STATE.REQUESTING,
+      op: spec.op,
+      source: source,
+      result: '',
+      error: null,
+      code: null,
+      requestId: null,
+      provider: null,
+      startedAt: startedAt,
+      ms: null,
+      deltas: 0,
+    });
+
+    function mine() { return editControllers[id] === controller; }
+
+    // 终态（done / error）一到达就摘掉控制器：之后的迟到帧一律被 `mine()` 挡掉，
+    // 不会出现「done 之后连接又断，把完整 diff 覆盖成 network-error」或「迟到的 delta 改回 streaming」。
+    function settle() {
+      if (editControllers[id] === controller) delete editControllers[id];
+    }
+
+    var request;
+    try {
+      request = buildEditRequest(id, spec.op, source, style, model || loadCfg().model);
+    } catch (e3) {
+      delete editControllers[id];
+      setEdit(id, { state: EDIT_STATE.ERROR, error: e3.message, code: 'bad-request' });
+      return Promise.reject(e3);
+    }
+
+    return postJson('/edit', request, {
+      start: function (data) {
+        if (!mine()) return;
+        setEdit(id, {
+          state: EDIT_STATE.STREAMING,
+          requestId: (data && data.requestId) || null,
+          provider: (data && data.provider) || null,
+        });
+      },
+      delta: function (data) {
+        if (!mine()) return;
+        var cur = editStates[id] || emptyEditState(id);
+        setEdit(id, {
+          state: EDIT_STATE.STREAMING,
+          result: cur.result + String((data && data.text) || ''),
+          deltas: cur.deltas + 1,
+        });
+      },
+      done: function (data) {
+        if (!mine()) return;
+        var cur = editStates[id] || emptyEditState(id);
+        var result = data && typeof data.text === 'string' ? data.text : cur.result;
+        settle();
+        if (!String(result).trim()) {
+          setEdit(id, { state: EDIT_STATE.ERROR, error: '模型返回为空', code: 'empty-result' });
+          return;
+        }
+        setEdit(id, {
+          state: EDIT_STATE.DIFF,
+          result: result,
+          ms: data && data.ms != null ? data.ms : Date.now() - startedAt,
+          provider: (data && data.provider) || cur.provider,
+          requestId: (data && data.requestId) || cur.requestId,
+        });
+      },
+      error: function (data) {
+        if (!mine()) return;
+        settle();
+        setEdit(id, {
+          state: EDIT_STATE.ERROR,
+          error: (data && data.message) || '改写失败',
+          code: (data && data.code) || 'upstream-error',
+        });
+      },
+    }, controller.signal).catch(function (err) {
+      if (!mine()) return; // 已被取消 / 被同一块的新请求取代 / 终态已到
+      var cur = editStates[id];
+      if (cur && (cur.state === EDIT_STATE.DIFF || cur.state === EDIT_STATE.ERROR)) return; // 不覆盖已有终态
+      if (err && err.name === 'AbortError') return; // cancelEdit 已把状态清回 idle
+      setEdit(id, {
+        state: EDIT_STATE.ERROR,
+        error: (err && err.message) || '改写失败',
+        code: (err && err.code) || 'network-error',
+      });
+      throw err;
+    }).then(function (value) {
+      // 流正常结束但没有 done（代理截断 / 连接提前关闭）：不能永远停在「扩写中」。
+      if (mine()) {
+        var st = editStates[id];
+        if (st && (st.state === EDIT_STATE.REQUESTING || st.state === EDIT_STATE.STREAMING)) {
+          setEdit(id, { state: EDIT_STATE.ERROR, error: '流已结束但没有收到完成事件', code: 'stream-ended' });
+        }
+      }
+      release();
+      return value;
+    }, function (err2) {
+      release();
+      throw err2;
+    });
+
+    function release() {
+      if (editControllers[id] === controller) delete editControllers[id];
+    }
+  }
+
+  /** 取消一块正在进行的改写。只有 requesting/streaming 可取消；已到 diff/error 请用 reject/reset。 */
+  function cancelEdit(blockId) {
+    var id = String(blockId == null ? '' : blockId);
+    var st = editStates[id];
+    if (!st || (st.state !== EDIT_STATE.REQUESTING && st.state !== EDIT_STATE.STREAMING)) return false;
+    clearEdit(id);
+    return true;
+  }
+
+  /** 丢弃一块的改写结果/错误，回到 idle。 */
+  function resetEdit(blockId) {
+    var id = String(blockId == null ? '' : blockId);
+    if (!editStates[id]) return false;
+    clearEdit(id);
+    return true;
+  }
+
+  /**
+   * 阶段 5 的状态形状：`{ doc, edits, undo }`。
+   * 四个纯逻辑函数都接受这个对象；UI 用 `getState()` 拿模块 store 的实时引用，
+   * 写回后再 `setDoc(..., {keepEdits:true})` + `setUndo(...)` 同步回模块。
+   * 兼容旧调用：`acceptEdit(blockId)` / `rejectEdit(blockId)` 会自动套上模块 state。
+   */
+  function sessionState() {
+    return { doc: currentDoc, edits: editStates, undo: undoStacks };
+  }
+
+  function ensureSession(state) {
+    var s = state && typeof state === 'object' ? state : sessionState();
+    if (!s.edits) s.edits = Object.create(null);
+    if (!s.undo) s.undo = Object.create(null);
+    if (!s.doc) s.doc = currentDoc;
+    return s;
+  }
+
+  function resolveArgs(stateOrBlockId, maybeBlockId) {
+    if (maybeBlockId === undefined) {
+      return { state: sessionState(), blockId: String(stateOrBlockId == null ? '' : stateOrBlockId), legacy: true };
+    }
+    return { state: ensureSession(stateOrBlockId), blockId: String(maybeBlockId == null ? '' : maybeBlockId), legacy: false };
+  }
+
+  /** 接受一块的 diff：写回 doc、旧文本进 undo 栈、清掉该块 edit。 */
+  function acceptEdit(stateOrBlockId, maybeBlockId) {
+    var args = resolveArgs(stateOrBlockId, maybeBlockId);
+    var state = args.state;
+    var id = args.blockId;
+    var edit = state.edits[id];
+    if (!edit || edit.state !== EDIT_STATE.DIFF) {
+      return { ok: false, reason: 'no-diff', message: '当前块没有可接受的改写结果', state: state };
+    }
+    var idx = LH_DOC.findBlockIndex(state.doc, id);
+    if (idx < 0) return { ok: false, reason: 'no-block', message: '找不到块 ' + id, state: state };
+
+    var block = state.doc.blocks[idx];
+    var next = LH_DOC.applyBlockEdit(state.doc, id, edit.result, { op: edit.op || 'rewrite', src: 'model' });
+    var changed = next !== state.doc;
+    if (changed) {
+      var stack = (state.undo[id] || []).concat([{
+        text: block.text,
+        ts: Date.now(),
+        op: edit.op || 'rewrite',
+        from: block.text,
+        to: edit.result,
+      }]);
+      if (stack.length > UNDO_LIMIT) stack = stack.slice(stack.length - UNDO_LIMIT);
+      state.undo[id] = stack;
+      state.doc = next;
+    }
+    delete state.edits[id];
+    if (state.edits === editStates) emitEdit(emptyEditState(id));
+    // 旧的一参数调用（acceptEdit(blockId)）没有后续 setDoc，这里直接落模块仓库。
+    if (args.legacy && changed) { currentDoc = state.doc; saveDoc(currentDoc); emit(); }
+    return { ok: true, state: state, blockId: id, changed: changed };
+  }
+
+  /** 拒绝一块的 diff：只清 edit，doc 与 history 一根手指都不动。 */
+  function rejectEdit(stateOrBlockId, maybeBlockId) {
+    var args = resolveArgs(stateOrBlockId, maybeBlockId);
+    var state = args.state;
+    var id = args.blockId;
+    var st = state.edits[id];
+    if (!st) {
+      if (args.legacy) return false;
+      return { ok: false, reason: 'no-edit', message: '当前块没有可拒绝的改写结果', state: state };
+    }
+    if (st.state === EDIT_STATE.REQUESTING || st.state === EDIT_STATE.STREAMING) {
+      if (args.legacy) return false;
+      return { ok: false, reason: 'busy', message: '在途改写请先取消', state: state };
+    }
+    if (state.edits === editStates) clearEdit(id);
+    else delete state.edits[id];
+    if (args.legacy) return true;
+    return { ok: true, state: state, blockId: id };
+  }
+
+  /** 撤销单块：弹出该块最近一次接受前的快照并恢复文本。 */
+  function undoBlock(stateOrBlockId, maybeBlockId) {
+    var args = resolveArgs(stateOrBlockId, maybeBlockId);
+    var state = args.state;
+    var id = args.blockId;
+    var stack = state.undo[id];
+    if (!stack || !stack.length) return { ok: false, reason: 'empty', message: '该块没有可撤销的接受记录', state: state };
+    var idx = LH_DOC.findBlockIndex(state.doc, id);
+    if (idx < 0) return { ok: false, reason: 'no-block', message: '找不到块 ' + id, state: state };
+
+    var snapshot = stack.pop();
+    state.doc = LH_DOC.applyBlockEdit(state.doc, id, snapshot.text, { op: 'undo', src: 'undo' });
+    if (state.edits === editStates) emitEdit(emptyEditState(id));
+    if (args.legacy) { currentDoc = state.doc; saveDoc(currentDoc); emit(); }
+    return { ok: true, state: state, blockId: id, snapshot: snapshot };
+  }
+
+  /** 跨块撤销：找所有块栈顶里 ts 最新的那个，交给 undoBlock。 */
+  function undoLast(state) {
+    var s = ensureSession(state);
+    var bestId = null;
+    var bestTs = -Infinity;
+    for (var key in s.undo) {
+      if (!Object.prototype.hasOwnProperty.call(s.undo, key)) continue;
+      var stack = s.undo[key];
+      if (!stack || !stack.length) continue;
+      var ts = Number(stack[stack.length - 1].ts);
+      if (!Number.isFinite(ts)) ts = 0;
+      if (ts >= bestTs) { bestTs = ts; bestId = key; }
+    }
+    if (!bestId) return { ok: false, reason: 'empty', message: '没有可撤销的接受记录', state: s };
+    return undoBlock(s, bestId);
+  }
+
+  /** UI 把 accept/undo 返回的 state.undo 存回模块（与模块同引用时也发一次通知刷新按钮）。 */
+  function setUndo(undo) {
+    undoStacks = undo && typeof undo === 'object' ? undo : Object.create(null);
+    emitEdit(null);
+    return undoStacks;
+  }
+
+  function getUndoStack(blockId) {
+    var id = String(blockId == null ? '' : blockId);
+    return undoStacks[id] || [];
+  }
+
+  function getUndo() { return undoStacks; }
+
+  function getState() { return sessionState(); }
+
+  function listEdits() {
+    var out = {};
+    for (var key in editStates) {
+      if (Object.prototype.hasOwnProperty.call(editStates, key)) out[key] = editStates[key];
+    }
+    return out;
+  }
+
+  /** 测试/清空用：中止所有在途请求并清空所有块状态与撤销栈。 */
+  function resetAllEdits() {
+    var ids = Object.keys(editControllers);
+    for (var i = 0; i < ids.length; i++) {
+      try { editControllers[ids[i]].abort(); } catch { /* noop */ }
+    }
+    editControllers = Object.create(null);
+    editStates = Object.create(null);
+    undoStacks = Object.create(null);
+    emitEdit(null);
+  }
+
   return {
     SCENARIOS: SCENARIOS,
+    SCENARIO_GROUPS: SCENARIO_GROUPS,
+    TONES: TONES,
+    MODELS: MODELS,
+    DEFAULT_TONE: DEFAULT_TONE,
+    DEFAULT_MODEL: DEFAULT_MODEL,
+    MIN_WORDS: MIN_WORDS,
+    MAX_WORDS: MAX_WORDS,
+    MAX_REQUIREMENTS: MAX_REQUIREMENTS,
     PANEL_KEY: PANEL_KEY,
     LS_CFG: LS_CFG,
     LS_CONSENT: LS_CONSENT,
     LS_DOC: LS_DOC,
+    DOC_ROUTE: DOC_ROUTE,
+    AUTOSAVE_MS: AUTOSAVE_MS,
+    makeProjectId: makeProjectId,
+    listDocs: listDocs,
+    readDoc: readDoc,
+    deleteDoc: deleteDoc,
+    saveDocRemote: saveDocRemote,
+    scheduleAutosave: scheduleAutosave,
+    flushAutosave: flushAutosave,
+    getSaveState: getSaveState,
+    subscribeSave: subscribeSave,
     scenarioByCode: scenarioByCode,
+    scenarioGroupByLabel: scenarioGroupByLabel,
+    toneByCode: toneByCode,
+    modelByCode: modelByCode,
     defaults: defaults,
     loadCfg: loadCfg,
     saveCfg: saveCfg,
@@ -333,6 +1070,31 @@ var LH_L1 = (function () {
     openPanel: openPanel,
     closePanel: closePanel,
     streamDraft: streamDraft,
+    fetchStatus: fetchStatus,
+    saveKeys: saveKeys,
     readSse: readSse,
+    // 阶段 4：分块改写
+    EDIT_STATE: EDIT_STATE,
+    EDIT_OPS: EDIT_OPS,
+    editOpByCode: editOpByCode,
+    editOpLabel: editOpLabel,
+    buildEditRequest: buildEditRequest,
+    getEditState: getEditState,
+    subscribeEdits: subscribeEdits,
+    streamEdit: streamEdit,
+    cancelEdit: cancelEdit,
+    resetEdit: resetEdit,
+    rejectEdit: rejectEdit,
+    acceptEdit: acceptEdit,
+    // 阶段 5：接受 / 拒绝 / 撤销
+    UNDO_LIMIT: UNDO_LIMIT,
+    undoBlock: undoBlock,
+    undoLast: undoLast,
+    getState: getState,
+    setUndo: setUndo,
+    getUndo: getUndo,
+    getUndoStack: getUndoStack,
+    listEdits: listEdits,
+    resetAllEdits: resetAllEdits,
   };
 })();

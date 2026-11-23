@@ -9,10 +9,10 @@ lunheng/
 ├─ src/
 │  ├─ client.base.js        现有 lib/client.js 的干净底座（v19.27.21，不含本地补丁）
 │  └─ parts/                会按文件名顺序注入 factory 的脚本片段
-│     ├─ 10-doc-model.js    文档模型：Markdown ↔ 块、字数、diff、编辑（阶段 1）
-│     ├─ 20-l1-core.js      L1 纯逻辑：场景、校验、清洗、Block 落地、仓库、SSE（阶段 3）
-│     ├─ 30-l1-console.js   L1 控制台（dock）
-│     └─ 40-doc-view.js     L2 只读预览（main）
+│     ├─ 10-doc-model.js    文档模型：Markdown ↔ 块、字数、diff、编辑、大纲扁平化（阶段 1/4）
+│     ├─ 20-l1-core.js      L1 纯逻辑：场景、校验、清洗、Block 落地、仓库、SSE、改写状态机（阶段 3/4）
+│     ├─ 30-l1-console.js   L1 表单（main 中央面板；缺省紧凑形态兜底）
+│     └─ 40-doc-view.js     L2 预览台：大纲导航 + 悬停工具条 + 流式/diff（阶段 3/4）
 ├─ build/
 │  └─ build-client.mjs      拼接构建（零依赖，不压缩不转译）
 ├─ tests/
@@ -23,7 +23,7 @@ lunheng/
 │  ├─ bundle-smoke.mjs      产物冒烟（假宿主加载一次）
 │  └─ fixtures/             测试用真实形态 Markdown
 ├─ dev/
-│  ├─ install-package.ps1   装 client + 宿主四个文件（带备份/自动回滚）
+│  ├─ install-package.ps1   装 client + 宿主五个文件（带备份/自动回滚）
 │  ├─ install-client.ps1    只装 client.js（旧通道，保留）
 │  ├─ serve-edit-echo.mjs   本地模型桥演示服务（不依赖 DSH）
 │  ├─ probe-edit.mjs        演示服务的客户端探针（打印 SSE）
@@ -48,13 +48,15 @@ node tests/doc-model.test.mjs
 node tests/edit-route.test.mjs
 node tests/l1-core.test.mjs
 node tests/l1-ui-smoke.mjs
+node tests/l5-accept-undo.test.mjs
+node tests/doc-storage.test.mjs
 node tests/bundle-smoke.mjs
 
 # ③ 本地演示模型桥（两个终端）
 node dev/serve-edit-echo.mjs   # 终端 A
 node dev/probe-edit.mjs        # 终端 B
 
-# ④ 装进当前 DSH（client + 宿主四个文件；先备份，失败自动回滚）
+# ④ 装进当前 DSH（client + 宿主五个文件；先备份，失败自动回滚）
 powershell -File dev/install-package.ps1
 ```
 
@@ -85,7 +87,8 @@ node build/build-client.mjs --check
   - `PanelWithKickoff`（把开工台并进侧栏）
 - 这两个补丁要实现的「入口放哪」会被 v20 的新 UI 取代，因此**不迁入源码仓**。
 - 在 v20 UI 落地前，装回仓库产物的效果 = 回到「输入框上方有开工条、侧栏有运行面板」的官方 19.27.21 形态。这是有意的基线。
-- `dev/install-package.ps1` 会一次装四个文件：`client.js` / `index.js` / `panel.mjs` / `edit.mjs`。
+  **阶段 4 起已改变**：dock 条拆除，仓库产物 = 侧栏「论衡运行」→ main 表单 → 同席位切预览台 + 悬停改写。
+- `dev/install-package.ps1` 会一次装五个文件：`client.js` / `index.js` / `panel.mjs` / `edit.mjs` / `storage.mjs`。
   只装 `client.js` 会出现「控制台能点、`/draft` 404」的半截状态，所以**不要**再用旧脚本装 v20。
 - 装完必须**完全退出 DSH（含托盘）再打开**；客户端插件与宿主入口都是启动时加载的。
 
@@ -97,13 +100,53 @@ node build/build-client.mjs --check
 ## 4.6 阶段 3 交付：Level 1 控制台 + L2 只读预览
 
 - 设计：[`docs/Level1-设计方案.md`](docs/Level1-设计方案.md)。
-- L1 在 `conversation.input.dock`：场景 / 题目 / 字数 / 补充要求 / 生成 / 停止 / 进度。
+- （阶段 3 当时挂在 `conversation.input.dock`；**阶段 4 已搬到 main**，见 4.7。）
 - 首次生成有一次**就地授权**（数据发往模型服务、草稿只存本机）。
-- 生成完 → Markdown 立即转 Block → 尝试 `layout.selectPanel` 打开中央面板。
-- L2 在 `main`：大纲 + 正文块只读预览；无草稿时**回落旧运行面板**。
-- 真机验收：`powershell -File dev/install-package.ps1` → 完全退出并重开 DSH。
+- 生成完 → Markdown 立即转 Block → 旧兜底形态用 `layout.selectPanel` 打开中央面板。
+- L2 在 `main`：大纲 + 正文块预览。
 
-## 5. 下一步（建议在阶段 4 前做）
+## 4.7 阶段 4 交付：UI 搬家 + 悬停改写 + 大纲导航 + Diff
+
+- 设计：[`docs/阶段4-分块改写.md`](docs/阶段4-分块改写.md)。
+- **拆掉 `conversation.input.dock`**：每个对话框上方不再挂表单；L1 与 L2 共用 `sidebar.panellist` + `main`。
+- 点侧栏「论衡运行」→ L1 大表单；生成后同席位原地切 L2（`LHMainView` 订阅仓库）。
+- 预览台头部「初稿表单」可回到 L1（有稿时也可重新生成）；「运行面板（只读）」仍是旧 v19 面板入口。
+- 每块悬停/聚焦出【扩写/精简/学术化/重写】；280px 大纲点击滚动 + 滚动高亮。
+- `LH_L1.streamEdit`：块状态 `idle/requesting/streaming/diff/error`，按块隔离、可取消。
+- diff 红删/绿增；拒绝真实丢弃，接受写回在阶段 5 完成。
+- 宿主路由/协议/外发面**未变**，仍复用 `/lunheng-edit/edit`。
+
+## 4.8 阶段 5 交付：接受写回 / 拒绝 / 撤销
+
+- 设计：[`docs/阶段5-接受与撤销.md`](docs/阶段5-接受与撤销.md)。
+- `LH_L1.acceptEdit(state, blockId)`：写回 `doc`、旧文本入 `undo[blockId]`（上限 20）、清该块 edit。
+- `rejectEdit(state, blockId)`：只清 edit，doc/history 不动。
+- `undoBlock(state, blockId)` / `undoLast(state)`：恢复文本；跨块取 `ts` 最新的栈顶。
+- UI：diff 条接受/拒绝；块右上角「撤销」（栈非空时可见）；根节点 `Ctrl/Cmd+Z`。
+- 写回用 `setDoc(..., {keepEdits:true})`，不会清掉其它块的 diff / 在途流 / 撤销栈。
+- 测试：`tests/l5-accept-undo.test.mjs` 6 项。
+
+## 4.9 L1 控制台 BYOK 改造：场景库 / 语气 / 多模型 / 长要求 / 设置
+
+- 设计：[`docs/L1控制台-BYOK改造.md`](docs/L1控制台-BYOK改造.md)。
+- 场景库 30 个（分 9 组）：思政思想、学习心得、学业论文、学业报告、实习实践、演讲发言、校园活动、申请公文、其他/通用。
+- 语气 5 档；模型 DeepSeek / Kimi；字数下限 300。
+- 详细要求改为多行 textarea，上限 5000 字，原样拼进 `/draft` prompt。
+- `⚙️ 设置` 弹窗：POST `/lunheng-edit/keys` 写本机凭据，Key 不回显、不进日志。
+- 宿主 `/edit` `/draft` 接收 `model`；DeepSeek `deepseek-chat` / Kimi `moonshot-v1-8k`。
+- `doc.meta` 新增 `scenario` / `tone` / `model` / `requirements`。
+- 测试：多模型路由、`/keys` 写盘不回显、长 prompt、meta 四字段；全量 **88 项**。
+
+## 4.10 阶段 6：本地存盘 / 历史文稿 / 工作台切换（已验收）
+
+- 设计：[`docs/阶段6-本地存盘.md`](docs/阶段6-本地存盘.md)。
+- 新增 [`lib/storage.mjs`](lib/storage.mjs)：`/lunheng-doc` 的 save/list/read/delete，写 `run/<id>/doc.json`。
+- 安全：id 白名单 + `run-path-fence` 物理层 + 1 MB 体积 + 自定义头/同源；只写/删 doc.json。
+- 生成初稿分配 `projectId`（`YYYYMMDD-HHmm`）；`setDoc` 2 秒防抖 autosave，失焦 flush；localStorage 仅备份。
+- L1/L2 都有「切换工作台」；L2 大纲下方有「历史文稿」列表（加载/删除）。
+- 测试：`tests/doc-storage.test.mjs` 5 项；全量 **97 项**。
+
+## 5. 下一步（下一阶段前可做）
 
 把 profile 的依赖从 registry 版本改成指向本目录：
 
@@ -121,6 +164,8 @@ node build/build-client.mjs --check
 - [x] 阶段 1：文档模型（解析 / 序列化 / 大纲 / 字数 / diff / 块编辑 / 校验）
 - [x] 阶段 2：模型桥（`/lunheng-edit` 路由 + SSE + 自带 Key + echo 兜底）
 - [x] 阶段 3：Level 1 控制台 + L2 只读预览（分屏、大纲、块渲染、导出、打开/返回）
-- [ ] 阶段 4：悬停【扩写/精简/学术化/重写】+ 逐段流式改写 + diff 渲染
-- [ ] 阶段 5：块编辑、接受/拒绝、撤销栈、保存状态
-- [ ] 阶段 6：`doc.json` 落盘 / 导出交付 / 大纲拖拽 / 分栏拖拽
+- [x] 阶段 4：UI 搬家（dock → main）+ 悬停【扩写/精简/学术化/重写】+ 逐段流式改写 + 大纲导航 + diff 渲染
+- [x] 阶段 5：接受/拒绝写回、块级撤销栈（上限 20）、`undoLast`（Ctrl/Cmd+Z）；保存状态仍为 localStorage
+- [x] L1 BYOK：29 场景 / 5 语气 / DeepSeek+Kimi / 5000 字要求 / ⚙️ 设置写 Key / meta 四字段
+- [x] 阶段 6：`doc.json` 本地存盘（2s autosave）/ 历史文稿列表 / 切换工作台
+- [ ] 阶段 7（可选）：导出交付、大纲拖拽 / 分栏拖拽、projectId 秒级精度与多工作区

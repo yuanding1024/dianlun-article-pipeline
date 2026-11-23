@@ -42,8 +42,22 @@ test('解析：标题/段落/引用/列表/表格/代码/脚注都能识别', ()
   assert.match(code.text, /^```js/);
 });
 
-test('解析：每个块都有唯一 id，且重复解析 id 不变', () => {
-  const a = LH_DOC.createDoc(academic);
+test('meta：scenario / tone / model / requirements 完整落进文档', () => {
+  const doc = LH_DOC.createDoc('# 标题\n\n正文', {
+    scenario: 'course',
+    tone: 'humorous',
+    model: 'kimi',
+    requirements: '必须包含研究方法，且给出局限。',
+    words: 3000,
+  });
+  assert.equal(doc.meta.scenario, 'course');
+  assert.equal(doc.meta.tone, 'humorous');
+  assert.equal(doc.meta.model, 'kimi');
+  assert.equal(doc.meta.requirements, '必须包含研究方法，且给出局限。');
+  assert.equal(doc.meta.words, 3000);
+});
+
+test('解析：每个块都有唯一 id，且重复解析 id 不变', () => {  const a = LH_DOC.createDoc(academic);
   const b = LH_DOC.createDoc(academic);
   const ids = a.blocks.map((x) => x.id);
 
@@ -94,6 +108,32 @@ test('大纲：按标题层级嵌套，节点指向块 id', () => {
   }
 });
 
+test('大纲：扁平化保留深度顺序，滚动高亮取「已越过阈值线的最后一个标题」', () => {
+  const doc = LH_DOC.createDoc(academic);
+  const entries = LH_DOC.flattenOutline(doc.outline);
+
+  assert.ok(entries.length > 0);
+  assert.equal(entries[0].level, 1);
+  const depths = entries.map((e) => e.depth);
+  assert.equal(Math.min(...depths), 0);
+  assert.ok(Math.max(...depths) >= 1, '至少应有一层嵌套');
+  for (let i = 1; i < entries.length; i++) {
+    assert.ok(depths[i] - depths[i - 1] <= 1, '深度每次最多 +1');
+  }
+
+  // 阈值 24：tops 是相对滚动容器顶部的距离。
+  assert.equal(LH_DOC.pickActiveHeading(entries, entries.map(() => 100), 24), entries[0].blockId);
+  const three = entries.slice(0, 3);
+  assert.equal(three.length, 3, '样本应有至少三个标题');
+  assert.equal(LH_DOC.pickActiveHeading(three, [10, 20, 300], 24), three[1].blockId);
+  assert.equal(LH_DOC.pickActiveHeading(three, [10, 20, 15], 24), three[2].blockId);
+  // 量不到 DOM 的标题（Infinity/NaN）必须跳过，不能被当成「已越过阈值」点亮。
+  assert.equal(LH_DOC.pickActiveHeading(three, [5, Infinity, 300], 24), three[0].blockId);
+  assert.equal(LH_DOC.pickActiveHeading(three, [10, 20, Infinity], 24), three[1].blockId);
+  assert.equal(LH_DOC.pickActiveHeading(three, [NaN, NaN, NaN], 24), three[0].blockId);
+  assert.equal(LH_DOC.pickActiveHeading([], [], 24), null);
+});
+
 test('字数：汉字按字、英文数字按词、字符数不含空白', () => {
   const c = LH_DOC.countText('你好，world 2026！');
   assert.equal(c.cjk, 2);
@@ -120,6 +160,15 @@ test('diff：把「很」换成「非常」算替换，不算纯新增', () => {
   const stats = LH_DOC.diffStats(LH_DOC.diffChars('今天天气很好', '今天天气非常好'));
   assert.equal(stats.added, 2);
   assert.equal(stats.removed, 1);
+});
+
+test('diff 统计：按码点计数，emoji 记 1 而不是 UTF-16 的 2', () => {
+  const stats = LH_DOC.diffStats(LH_DOC.diffChars('a😀b', 'a😀c'));
+  assert.equal(stats.added, 1);
+  assert.equal(stats.removed, 1);
+  const same = LH_DOC.diffStats(LH_DOC.diffChars('😀😀', '😀😀'));
+  assert.equal(same.added, 0);
+  assert.equal(same.removed, 0);
 });
 
 test('diff：替换产生 del + ins，且能还原两侧原文', () => {

@@ -1,16 +1,21 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 
 import {
   EDIT_ROUTE,
   DRAFT_SCENARIOS,
+  DRAFT_TONES,
+  DRAFT_MAX_REQUIREMENTS,
+  MODELS,
+  PROVIDERS,
   createEditHandler,
   registerEditRoute,
   resolveCredentials,
+  resolveProvider,
   buildMessages,
   buildDraftMessages,
   echoDraft,
@@ -86,7 +91,7 @@ function parseSse(text) {
 }
 
 test('status：echo 模式下如实报告 provider / 无 Key / 四种操作', async () => {
-  await withServer({ cfg: { editProvider: 'echo' }, env: {} }, async (base) => {
+  await withServer({ cfg: { editProvider: 'echo' }, env: {}, keyFile: join(TMP, 'missing-status.json') }, async (base) => {
     const res = await fetch(base + '/status', { headers: { 'x-lunheng-edit': '1' } });
     assert.equal(res.status, 200);
     const body = await res.json();
@@ -94,6 +99,11 @@ test('status：echo 模式下如实报告 provider / 无 Key / 四种操作', as
     assert.equal(body.hasKey, false);
     assert.deepEqual(body.ops.sort(), ['academic', 'condense', 'expand', 'rewrite']);
     assert.equal(body.route, EDIT_ROUTE);
+    assert.equal(body.providers.deepseek.configured, false);
+    assert.equal(body.providers.kimi.configured, false);
+    assert.deepEqual(body.models.map((m) => m.id).sort(), ['deepseek', 'kimi']);
+    assert.deepEqual(body.draft.tones.sort(), Object.keys(DRAFT_TONES).sort());
+    assert.equal(body.draft.maxRequirements, DRAFT_MAX_REQUIREMENTS);
   });
 });
 
@@ -111,7 +121,32 @@ test('护栏：缺自定义头 / 跨站 Origin / sec-fetch-site=cross-site 都 4
       headers: { 'x-lunheng-edit': '1', 'sec-fetch-site': 'cross-site' },
     });
     assert.equal(crossSite.status, 403);
+
+    const keysNoHeader = await fetch(base + '/keys', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    });
+    assert.equal(keysNoHeader.status, 403, '/keys 也必须过自定义头护栏');
   });
+});
+
+test('provider 解析：auto 按 model 选，缺选中 provider 的 Key 不静默换，完全无 Key 才 echo', () => {
+  const both = { providers: { deepseek: { apiKey: 'sk-ds' }, kimi: { apiKey: 'sk-kimi' } } };
+  assert.equal(resolveProvider({ editProvider: 'auto' }, both, 'kimi'), 'kimi');
+  assert.equal(resolveProvider({ editProvider: 'auto' }, both, 'deepseek'), 'deepseek');
+  assert.equal(resolveProvider({ editProvider: 'echo' }, both, 'kimi'), 'echo');
+  assert.equal(resolveProvider({ editProvider: 'kimi' }, both, 'deepseek'), 'kimi');
+
+  const dsOnly = { providers: { deepseek: { apiKey: 'sk-ds' }, kimi: { apiKey: '' } } };
+  assert.equal(resolveProvider({ editProvider: 'auto' }, dsOnly, 'kimi'), 'kimi', '有别的 Key 时缺这个 → 交给 409');
+
+  const none = { providers: { deepseek: { apiKey: '' }, kimi: { apiKey: '' } } };
+  assert.equal(resolveProvider({ editProvider: 'auto' }, none, 'kimi'), 'echo');
+  assert.equal(resolveProvider({ editProvider: 'auto' }, none, null), 'echo');
+
+  const kimiOnly = { providers: { deepseek: { apiKey: '' }, kimi: { apiKey: 'sk-kimi' } } };
+  assert.equal(resolveProvider({ editProvider: 'auto' }, kimiOnly, null), 'kimi');
 });
 
 test('SSE：echo 流给出 start / delta / done，拼起来等于 echoTransform', async () => {
@@ -221,13 +256,194 @@ test('deepseek：真上游协议用假 fetch 验证（URL / Bearer / 流式增�
   }
 });
 
-test('凭据：文件优先 / 缺失 / 坏 JSON / 环境变量兜底', () => {
+test('多模型路由：model=deepseek 走 DeepSeek，model=kimi 走 Moonshot（URL/Bearer/模型名）', async () => {
+  const keyFile = tmpFile('creds-multi.json', JSON.stringify({
+    deepseek: { apiKey: 'sk-ds-1234567890', baseUrl: 'https://api.deepseek.com', model: 'deepseek-chat' },
+    kimi: { apiKey: 'sk-kimi-1234567890', baseUrl: 'https://api.moonshot.cn/v1', model: 'moonshot-v1-8k' },
+  }));
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push({ url, auth: init.headers.authorization, body: JSON.parse(init.body) });
+    const sse = 'data: {"choices":[{"delta":{"content":"好"}}]}\n\ndata: [DONE]\n\n';
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(sse));
+        controller.close();
+      },
+    });
+    return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  };
+
+  try {
+    await withServer({ cfg: { editProvider: 'auto' }, env: {}, keyFile, fetchImpl }, async (base) => {
+      const draft = await postDraft(base, {
+        scenario: 'course',
+        topic: '题目',
+        words: 3000,
+        tone: 'humorous',
+        model: 'kimi',
+        requirements: '必须包含研究局限',
+      });
+      assert.equal(draft.status, 200);
+      const draftDone = parseSse(await draft.text()).find((e) => e.event === 'done');
+      assert.equal(draftDone.data.provider, 'kimi');
+      assert.equal(draftDone.data.model, 'moonshot-v1-8k');
+
+      const edit = await post(base, { blockId: 'b1-2', op: 'expand', text: '原文', model: 'deepseek' });
+      assert.equal(edit.status, 200);
+      const editDone = parseSse(await edit.text()).find((e) => e.event === 'done');
+      assert.equal(editDone.data.provider, 'deepseek');
+      assert.equal(editDone.data.model, 'deepseek-chat');
+
+      const editKimi = await post(base, { blockId: 'b1-3', op: 'rewrite', text: '原文', model: 'kimi' });
+      assert.equal(editKimi.status, 200);
+      const editKimiDone = parseSse(await editKimi.text()).find((e) => e.event === 'done');
+      assert.equal(editKimiDone.data.provider, 'kimi');
+      assert.equal(editKimiDone.data.model, 'moonshot-v1-8k');
+
+      const draftDs = await postDraft(base, { scenario: 'course', topic: '题目', words: 3000, model: 'deepseek' });
+      assert.equal(draftDs.status, 200);
+      const draftDsDone = parseSse(await draftDs.text()).find((e) => e.event === 'done');
+      assert.equal(draftDsDone.data.provider, 'deepseek');
+      assert.equal(draftDsDone.data.model, 'deepseek-chat');
+    });
+  } finally {
+    cleanupTmp();
+  }
+
+  assert.equal(calls.length, 4);
+  assert.equal(calls[0].url, 'https://api.moonshot.cn/v1/chat/completions');
+  assert.equal(calls[0].auth, 'Bearer sk-kimi-1234567890');
+  assert.equal(calls[0].body.model, 'moonshot-v1-8k');
+  assert.match(calls[0].body.messages[1].content, /幽默风趣/);
+  assert.match(calls[0].body.messages[1].content, /必须包含研究局限/);
+
+  assert.equal(calls[1].url, 'https://api.deepseek.com/chat/completions');
+  assert.equal(calls[1].auth, 'Bearer sk-ds-1234567890');
+  assert.equal(calls[1].body.model, 'deepseek-chat');
+
+  assert.equal(calls[2].url, 'https://api.moonshot.cn/v1/chat/completions');
+  assert.equal(calls[2].auth, 'Bearer sk-kimi-1234567890');
+  assert.equal(calls[2].body.model, 'moonshot-v1-8k');
+
+  assert.equal(calls[3].url, 'https://api.deepseek.com/chat/completions');
+  assert.equal(calls[3].body.model, 'deepseek-chat');
+});
+
+test('多模型：有 DeepSeek Key 但缺 Kimi Key 时，选 Kimi 返回 409 而不是静默换模型', async () => {
+  const keyFile = tmpFile('creds-only-ds.json', JSON.stringify({
+    deepseek: { apiKey: 'sk-ds-1234567890' },
+  }));
+  try {
+    await withServer({ cfg: { editProvider: 'auto' }, env: {}, keyFile }, async (base) => {
+      const res = await postDraft(base, { scenario: 'course', topic: '题目', words: 3000, model: 'kimi' });
+      assert.equal(res.status, 409);
+      const body = await res.json();
+      assert.equal(body.error.code, 'no-key');
+      assert.match(body.error.message, /Kimi/);
+    });
+  } finally {
+    cleanupTmp();
+  }
+});
+
+test('/keys：安全写入凭据文件，响应不回显 Key，/status 立即反映', async () => {
+  const keyFile = join(TMP, 'keys-route.json');
+  try { rmSync(keyFile, { force: true }); } catch { /* noop */ }
+  try {
+    await withServer({ cfg: { editProvider: 'auto' }, env: {}, keyFile }, async (base) => {
+      const res = await fetch(base + '/keys', {
+        method: 'POST',
+        headers: HEADERS,
+        body: JSON.stringify({ deepseek: 'sk-new-ds-12345678', kimi: 'sk-new-kimi-12345678' }),
+      });
+      assert.equal(res.status, 200);
+      const text = await res.text();
+      assert.ok(!text.includes('sk-new-ds'), '响应不得回显 DeepSeek Key');
+      assert.ok(!text.includes('sk-new-kimi'), '响应不得回显 Kimi Key');
+      const body = JSON.parse(text);
+      assert.deepEqual(body.configured, { deepseek: true, kimi: true });
+
+      const raw = readFileSync(keyFile, 'utf8');
+      assert.match(raw, /sk-new-ds-12345678/);
+      assert.match(raw, /sk-new-kimi-12345678/);
+      const parsed = JSON.parse(raw);
+      assert.equal(parsed.deepseek.apiKey, 'sk-new-ds-12345678');
+      assert.equal(parsed.kimi.apiKey, 'sk-new-kimi-12345678');
+
+      const status = await (await fetch(base + '/status', { headers: { 'x-lunheng-edit': '1' } })).json();
+      assert.equal(status.providers.deepseek.configured, true);
+      assert.equal(status.providers.kimi.configured, true);
+
+      // 再写一次只更新 Kimi：DeepSeek 必须保留（验证合并 + 覆盖写）。
+      const second = await fetch(base + '/keys', {
+        method: 'POST', headers: HEADERS, body: JSON.stringify({ kimi: 'sk-new-kimi-2-12345678' }),
+      });
+      assert.equal(second.status, 200);
+      const merged = JSON.parse(readFileSync(keyFile, 'utf8'));
+      assert.equal(merged.deepseek.apiKey, 'sk-new-ds-12345678');
+      assert.equal(merged.kimi.apiKey, 'sk-new-kimi-2-12345678');
+
+      const empty = await fetch(base + '/keys', {
+        method: 'POST', headers: HEADERS, body: JSON.stringify({}),
+      });
+      assert.equal(empty.status, 400);
+      const bad = await fetch(base + '/keys', {
+        method: 'POST', headers: HEADERS, body: JSON.stringify({ deepseek: 'bad key with spaces' }),
+      });
+      assert.equal(bad.status, 400);
+    });
+  } finally {
+    cleanupTmp();
+  }
+});
+
+test('提示词：语气与长详细要求完整拼入，超长被拦下', () => {
+  const long = '详细要求'.repeat(750); // 3000 字
+  const ok = validateDraftPayload({
+    scenario: 'course',
+    topic: '题目',
+    words: 3000,
+    tone: 'humorous',
+    model: 'kimi',
+    requirements: long,
+  });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.value.tone, 'humorous');
+  assert.equal(ok.value.model, 'kimi');
+  assert.equal(ok.value.requirements, long);
+
+  const msgs = buildDraftMessages({
+    scenario: 'course',
+    topic: '题目',
+    words: 3000,
+    tone: 'humorous',
+    requirements: long,
+  });
+  assert.match(msgs[1].content, /幽默风趣/);
+  assert.ok(msgs[1].content.includes(long), '长要求必须原样拼进 prompt');
+
+  const tooLong = 'x'.repeat(DRAFT_MAX_REQUIREMENTS + 1);
+  const bad = validateDraftPayload({ scenario: 'course', topic: '题目', words: 3000, requirements: tooLong });
+  assert.equal(bad.ok, false);
+  assert.match(bad.message, /详细要求超长/);
+
+  const badModel = validateDraftPayload({ scenario: 'course', topic: '题目', words: 3000, model: 'nope' });
+  assert.equal(badModel.ok, false);
+  const badTone = validateDraftPayload({ scenario: 'course', topic: '题目', words: 3000, tone: 'nope' });
+  assert.equal(badTone.ok, false);
+  const badEditModel = validateEditPayload({ blockId: 'b1-2', op: 'expand', text: '原文', model: 'nope' });
+  assert.equal(badEditModel.ok, false);
+});
+
+test('凭据：文件优先 / 缺失 / 坏 JSON / 环境变量兜底 / 嵌套双 provider', () => {
   try {
     const okFile = tmpFile('c1.json', '{"apiKey":"sk-file-12345678","baseUrl":"https://api.deepseek.com/","model":"deepseek-chat"}');
     const ok = resolveCredentials(okFile, {});
     assert.equal(ok.ok, true);
     assert.equal(ok.source, 'file');
     assert.equal(ok.baseUrl, 'https://api.deepseek.com');
+    assert.equal(ok.providers.deepseek.apiKey, 'sk-file-12345678');
 
     const missing = resolveCredentials(join(TMP, 'nope.json'), {});
     assert.equal(missing.ok, false);
@@ -241,6 +457,22 @@ test('凭据：文件优先 / 缺失 / 坏 JSON / 环境变量兜底', () => {
     const envOnly = resolveCredentials(join(TMP, 'nope2.json'), { DEEPSEEK_API_KEY: 'sk-env-12345678' });
     assert.equal(envOnly.ok, true);
     assert.equal(envOnly.source, 'env');
+
+    const nestedFile = tmpFile('c3.json', JSON.stringify({
+      deepseek: { apiKey: 'sk-ds-12345678' },
+      kimi: { apiKey: 'sk-kimi-12345678', baseUrl: 'https://api.moonshot.cn/v1', model: 'moonshot-v1-8k' },
+    }));
+    const nested = resolveCredentials(nestedFile, {});
+    assert.equal(nested.providers.deepseek.source, 'file');
+    assert.equal(nested.providers.kimi.source, 'file');
+    assert.equal(nested.providers.kimi.baseUrl, 'https://api.moonshot.cn/v1');
+    assert.equal(nested.providers.kimi.model, 'moonshot-v1-8k');
+    assert.equal(nested.providers.kimi.apiKey, 'sk-kimi-12345678');
+
+    const kimiEnv = resolveCredentials(join(TMP, 'nope3.json'), { MOONSHOT_API_KEY: 'sk-kimi-env-12345678' });
+    assert.equal(kimiEnv.ok, false, '顶层 ok 仍只代表 DeepSeek');
+    assert.equal(kimiEnv.providers.kimi.source, 'env');
+    assert.equal(kimiEnv.providers.kimi.apiKey, 'sk-kimi-env-12345678');
   } finally {
     cleanupTmp();
   }
@@ -356,13 +588,17 @@ test('挂载：Config.edit=false 时不注册任何路由', () => {
 
 // ── Level 1：快速初稿（/draft）────────────────────────────────────────────────
 
-test('status：披露 /draft 与五个场景', async () => {
-  await withServer({ cfg: { editProvider: 'echo' }, env: {} }, async (base) => {
+test('status：披露 /draft、完整场景库、语气与模型', async () => {
+  await withServer({ cfg: { editProvider: 'echo' }, env: {}, keyFile: join(TMP, 'missing-draft-status.json') }, async (base) => {
     const body = await (await fetch(base + '/status', { headers: { 'x-lunheng-edit': '1' } })).json();
     assert.ok(body.endpoints.includes('/draft'));
     assert.deepEqual(body.draft.scenarios.sort(), Object.keys(DRAFT_SCENARIOS).sort());
+    assert.ok(body.draft.scenarios.length >= 25);
+    assert.deepEqual(body.draft.tones.sort(), Object.keys(DRAFT_TONES).sort());
+    assert.deepEqual(body.draft.models.sort(), MODELS.map((m) => m.id).sort());
     assert.equal(body.draft.minWords, 300);
     assert.equal(body.draft.maxWords, 20000);
+    assert.equal(body.draft.maxRequirements, DRAFT_MAX_REQUIREMENTS);
   });
 });
 
@@ -447,13 +683,15 @@ test('draft 纯函数：校验 / 提示词 / echo 样本', () => {
   assert.equal(validateDraftPayload({ scenario: 'course', topic: '题目', words: 20001 }).ok, false);
   assert.equal(validateDraftPayload({ scenario: 'course', topic: '  ', words: 3000 }).ok, false);
 
-  const msgs = buildDraftMessages({ scenario: 'wechat', topic: '标题', words: 1200, requirements: '' });
+  const msgs = buildDraftMessages({ scenario: 'wechat', topic: '标题', words: 1200, requirements: '', tone: 'plain' });
   assert.match(msgs[0].content, /不得编造/);
   assert.match(msgs[1].content, /公众号长文/);
   assert.match(msgs[1].content, /1200 字/);
+  assert.match(msgs[1].content, /通俗易懂/);
 
-  const sample = echoDraft({ scenario: 'course', topic: '标题', words: 3000 });
+  const sample = echoDraft({ scenario: 'course', topic: '标题', words: 3000, tone: 'plain' });
   assert.match(sample, /^# 标题/);
   assert.match(sample, /课程论文/);
-  assert.equal(Object.keys(DRAFT_SCENARIOS).length, 5);
+  assert.match(sample, /通俗易懂/);
+  assert.equal(Object.keys(DRAFT_SCENARIOS).length, 30);
 });

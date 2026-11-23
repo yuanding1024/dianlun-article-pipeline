@@ -1,7 +1,7 @@
 # Install the built v20 package files into the current DSH profile.
 #
 # Why: `dev/install-client.ps1` only replaces client.js. v20 also changes host files
-# (index.js / panel.mjs / edit.mjs), so the whole set must move together.
+# (index.js / panel.mjs / edit.mjs / storage.mjs), so the whole set must move together.
 #
 # Usage:
 #   powershell -File dev/install-package.ps1
@@ -19,7 +19,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$files = @('client.js', 'index.js', 'panel.mjs', 'edit.mjs')
+$files = @('client.js', 'index.js', 'panel.mjs', 'edit.mjs', 'storage.mjs')
 $backupRoot = Join-Path $PSScriptRoot 'backup'
 
 function Sha256([string]$path) {

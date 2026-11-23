@@ -14,6 +14,8 @@
 // 座位（feature-detect，**如实汇报实际落点**）：① 侧栏面板图标 + 中央面板（`sidebar.panellist` + `main`）；
 //   ② 若客户端存在右栏服务（`sidebarRightTabs` / `sidebarRight`），再加注册一个右栏 tab 类型，
 //   并在面板里给「在右栏打开」按钮。当前本机客户端服务目录里**没有**右栏服务，故实际落点由运行时决定。
+//   ⚠️ v20 阶段 4：**不再注册 `conversation.input.dock`**——L1 表单搬进 `main`（点侧栏「论衡运行」图标进入），
+//   原先「每个会话输入框上方都挂一条」的痛点拆掉；旧只读运行面板仍在 main 内保留入口。
 window.__ModuleLoader__.load({
   id: 'lunheng-article-pipeline',
   factory: (require) => {
@@ -90,8 +92,6 @@ window.__ModuleLoader__.load({
         'panel.status.waitingHitsTail': ' 处',
         'panel.status.none': '✅ 无待主人项',
         'panel.status.lastUpdate': '  ·  上次更新 ',
-        'seat.dock.on': '开工台 = 已注册（输入框上方 · conversation.input.dock）',
-        'seat.dock.off': '开工台 = 未注册（本机客户端无 conversation.input.dock 席位）',
         'wb.btn.open': '打开',
         'wb.btn.close': '收起',
         'wb.title': '论衡开工',
@@ -248,8 +248,6 @@ window.__ModuleLoader__.load({
         'panel.status.waitingHitsTail': ' sites',
         'panel.status.none': '✅ Nothing awaits the owner',
         'panel.status.lastUpdate': '  ·  last update ',
-        'seat.dock.on': 'Kickoff = registered (above the composer · conversation.input.dock)',
-        'seat.dock.off': 'Kickoff = not registered (this client has no conversation.input.dock seat)',
         'wb.btn.open': 'Open',
         'wb.btn.close': 'Collapse',
         'wb.title': 'Lunheng kickoff',
@@ -702,7 +700,7 @@ window.__ModuleLoader__.load({
     // 实际落点（v18.90.0 自审修正 F1）：**如实记录**注册到了哪些座位。
     //   旧版用「seats 数组长度 > 1」猜座位，而数组里只会被压入 'main' → 无论右栏是否真的可用，
     //   面板都写「（右栏服务不可用）」——一句**不实自述**，正是本包最反感的那类呈现。
-    var SEATS = { main: false, rightbar: false, dock: false, error: null, dockError: null };
+    var SEATS = { main: false, rightbar: false, error: null };
 
     // ── 配色（v18.90.8）：**只用 DSH 语义 token**，不写颜色字面量、不做明暗分支 ───────────────
     // 官方口径（`docs/web-styling.zh.md`）：功能组件使用 `--dsw-alias-*` 语义 token，「不得复制静态色板值
@@ -1504,9 +1502,8 @@ window.__ModuleLoader__.load({
       var parts = [];
       parts.push(SEATS.main ? '侧栏图标 + 主面板 = 已注册' : '侧栏图标 + 主面板 = 未注册（`slots` 服务不可用？）');
       parts.push(SEATS.rightbar ? '右栏 tab = 已注册' : '右栏 tab = 未注册（本机客户端无 `sidebarRightTabs` / `sidebarRight`）');
-      // v19.0.0 §4.2：开机台的落点同样**如实汇报**（缺席位/注册抛错都写出来，不假装有）。
-      parts.push(SEATS.dock ? t('seat.dock.on') : t('seat.dock.off'));
-      if (SEATS.dockError) parts.push(SEATS.dockError);
+      // v20 阶段 4：L1 表单与 L2 预览台共用 `sidebar.panellist` + `main`，dock 席位零占用。
+      parts.push('输入框上方 dock = 零占用（L1 表单在主面板）');
       if (SEATS.error) parts.push('注册异常：' + SEATS.error);
       var loc = LOCALE.svc ? ('locale = ' + LOCALE.active) : 'locale = 未接入（用内置中文）';
       if (LOCALE.err) loc += '（接入失败：' + LOCALE.err + '）';
@@ -2451,25 +2448,10 @@ function PluginInfo(props) {
             return scope.slots.register({ name: 'main', key: PANEL_ID }, function (props) { return h(LHMainView, Object.assign({}, props, { ctx: scope })); });
           });
           if (typeof a === 'function' && typeof b === 'function') SEATS.main = true;
-          // ③ 开工台（v19.0.0 §4.2）：注册到 `conversation.input.dock`（**session 域** list 席位，
-          //   官方席位目录原文：Full-width entries above the composer card）。
-          //   复用**已就绪的 `slots` 作用域**，故 `exports.inject` 仍为 `[]`、不新增等待面；
-          //   注册失败只记 `SEATS.dockError`（并在面板页脚如实汇报），不影响面板本体。
-          try {
-            var c = scope.slots.inject('conversation.input.dock', function () {
-              // v19.1.5：**声明 `inject(sessionId)` 拿本会话身份**——官方同槽位占据者（队列面板）正是用这个
-              //   机制拿会话作用域服务的（本地包 `queueDockEntry` 实证：`inject: (sessionId) => ({…})`，
-              //   返回值即组件 props）。没有它，并行会话下「当前项目」只能全局猜：两条 bar 会显示同一个项目。
-              return scope.slots.register({
-                name: 'conversation.input.dock', id: 'lunheng-workbench', order: 40,
-                inject: function (sessionId) { return { sessionId: sessionId }; },
-              }, function (props) { return h(LHConsole, Object.assign({}, props, { ctx: scope })); });
-            });
-            if (typeof c === 'function') SEATS.dock = true;
-          } catch (e2) {
-            SEATS.dockError = '开工台席位注册失败：' + (e2 && e2.message ? e2.message : String(e2));
-            console.error('[lunheng-workbench]', SEATS.dockError);
-          }
+          // ③ v20 阶段 4：**删除** `conversation.input.dock` 注册（原 L1 快捷初稿控制台）。
+          //   原因：dock 是 session 域席位，每个对话框上方都会挂一条——主人称之为「牛皮癣」。
+          //   现在 L1 表单与 L2 预览台共用 `sidebar.panellist` + `main`：点左侧「论衡运行」图标进入表单，
+          //   生成后 `LHMainView` 订阅同一个仓库，原地切到预览台。宿主 dock 席位从此零占用。
           // ④ 插件详情页（v19.18.0）：只读设置面 section。宿主若无该 slot，`inject` 不回调 → 自然不注册。
           try {
             var d = scope.slots.inject('plugins.detail.section', function () {

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import { DRAFT_SCENARIOS } from '../lib/edit.mjs';
+import { DRAFT_SCENARIOS, OP_SPEC } from '../lib/edit.mjs';
 
 // 和发布完全相同的源码：构建时是原样拼接，这里也是原样 eval。
 const docSrc = readFileSync(new URL('../src/parts/10-doc-model.js', import.meta.url), 'utf8');
@@ -22,31 +22,72 @@ test('L1 场景码表与宿主 /draft 校验表完全一致', () => {
     assert.equal(s.label, DRAFT_SCENARIOS[s.code].label, `${s.code} 标签不一致`);
     assert.equal(s.words, DRAFT_SCENARIOS[s.code].defaultWords, `${s.code} 默认字数不一致`);
   }
+  assert.ok(LH_L1.SCENARIOS.length >= 25, '场景库应扩容');
+  // 分组里的每个 code 都必须是真实场景，且所有场景都被某个分组覆盖。
+  const grouped = [];
+  for (const group of LH_L1.SCENARIO_GROUPS) {
+    for (const code of group.codes) {
+      assert.ok(LH_L1.scenarioByCode(code), `分组 ${group.label} 指向未知场景 ${code}`);
+      grouped.push(code);
+    }
+  }
+  assert.deepEqual(grouped.sort(), LH_L1.SCENARIOS.map((s) => s.code).sort());
+  assert.equal(LH_L1.TONES.length, 5);
+  assert.deepEqual(LH_L1.MODELS.map((m) => m.code), ['deepseek', 'kimi']);
 });
 
 test('配置：默认值 / 保存后读回 / 坏存档回落', () => {
   const base = LH_L1.defaults();
   assert.equal(base.scenario, 'course');
+  assert.equal(base.tone, 'plain');
+  assert.equal(base.model, 'deepseek');
   assert.equal(base.words, 3000);
 
   resetCfg();
-  LH_L1.saveCfg({ scenario: 'review', topic: '题目', words: 4000, requirements: '要求' });
+  LH_L1.saveCfg({ scenario: 'review', tone: 'humorous', model: 'kimi', topic: '题目', words: 4000, requirements: '要求' });
   const loaded = LH_L1.loadCfg();
-  assert.deepEqual(loaded, { scenario: 'review', topic: '题目', words: 4000, requirements: '要求' });
+  assert.deepEqual(loaded, {
+    scenario: 'review',
+    tone: 'humorous',
+    model: 'kimi',
+    topic: '题目',
+    words: 4000,
+    requirements: '要求',
+  });
 });
 
-test('校验：空题 / 短题 / 越界字数 / 未知场景都被拦下', () => {
+test('校验：空题 / 短题 / 越界字数 / 未知场景 / 语气与模型都被拦下', () => {
   assert.equal(LH_L1.validate({ scenario: 'course', topic: '', words: 3000 }), '题目至少 2 个字');
   assert.equal(LH_L1.validate({ scenario: 'course', topic: 'x', words: 3000 }), '题目至少 2 个字');
   assert.equal(LH_L1.validate({ scenario: 'nope', topic: '题目', words: 3000 }), '请选择写作场景');
-  assert.equal(LH_L1.validate({ scenario: 'course', topic: '题目', words: 799 }), '字数需在 800–20000 之间');
-  assert.equal(LH_L1.validate({ scenario: 'course', topic: '题目', words: 20001 }), '字数需在 800–20000 之间');
+  assert.equal(LH_L1.validate({ scenario: 'course', topic: '题目', words: 299 }), '字数需在 300–20000 之间');
+  assert.equal(LH_L1.validate({ scenario: 'course', topic: '题目', words: 20001 }), '字数需在 300–20000 之间');
   assert.equal(LH_L1.validate({ scenario: 'course', topic: '题目', words: 3000 }), null);
+  assert.equal(LH_L1.validate({ scenario: 'course', tone: 'nope', topic: '题目', words: 3000 }), '请选择语气');
+  assert.equal(LH_L1.validate({ scenario: 'course', model: 'nope', topic: '题目', words: 3000 }), '请选择模型');
+  assert.equal(
+    LH_L1.validate({ scenario: 'course', topic: '题目', words: 3000, requirements: 'x'.repeat(LH_L1.MAX_REQUIREMENTS + 1) }),
+    '详细要求不要超过 5000 字',
+  );
 });
 
-test('请求体：题目与补充要求会 trim，字数转数字', () => {
-  const req = LH_L1.buildDraftRequest({ scenario: 'course', topic: '  题目  ', words: '3000', requirements: '  要求  ' });
-  assert.deepEqual(req, { scenario: 'course', topic: '题目', words: 3000, requirements: '要求' });
+test('请求体：题目与补充要求会 trim，字数转数字，带语气与模型', () => {
+  const req = LH_L1.buildDraftRequest({
+    scenario: 'course',
+    tone: 'humorous',
+    model: 'kimi',
+    topic: '  题目  ',
+    words: '3000',
+    requirements: '  要求  ',
+  });
+  assert.deepEqual(req, {
+    scenario: 'course',
+    tone: 'humorous',
+    model: 'kimi',
+    topic: '题目',
+    words: 3000,
+    requirements: '要求',
+  });
 });
 
 test('Markdown 清洗：去掉前言 / 补 H1 / 压缩空行 / 归一换行', () => {
@@ -61,13 +102,23 @@ test('Markdown 清洗：去掉前言 / 补 H1 / 压缩空行 / 归一换行', ()
   assert.equal(LH_L1.sanitizeDraftMarkdown('   ', '题目'), '');
 });
 
-test('落地：Markdown → Block 文档，标题取 H1，meta 带场景', () => {
+test('落地：Markdown → Block 文档，标题取 H1，meta 带场景/语气/模型/要求', () => {
   const doc = LH_L1.makeDoc(
     '# 短视频与深度阅读\n\n## 一、引言\n\n第一段。\n\n第二段。',
-    { topic: '用户题目', scenario: 'course', words: 3000 },
+    {
+      topic: '用户题目',
+      scenario: 'course',
+      tone: 'academic',
+      model: 'kimi',
+      requirements: '必须包含研究方法',
+      words: 3000,
+    },
   );
   assert.equal(doc.title, '短视频与深度阅读');
   assert.equal(doc.meta.scenario, 'course');
+  assert.equal(doc.meta.tone, 'academic');
+  assert.equal(doc.meta.model, 'kimi');
+  assert.equal(doc.meta.requirements, '必须包含研究方法');
   assert.equal(doc.meta.words, 3000);
   assert.ok(doc.blocks.length >= 4);
   assert.ok(doc.outline.length >= 1);
@@ -177,6 +228,8 @@ test('streamDraft：请求路径 / 头 / 体正确，并把事件分发给 UI', 
   assert.equal(calls[0].init.headers['x-lunheng-edit'], '1');
   assert.deepEqual(JSON.parse(calls[0].init.body), {
     scenario: 'course',
+    tone: 'plain',
+    model: 'deepseek',
     topic: '题目',
     words: 3000,
     requirements: '要求',
@@ -186,6 +239,124 @@ test('streamDraft：请求路径 / 头 / 体正确，并把事件分发给 UI', 
     ['delta', '# 标题'],
     ['done', '# 标题'],
   ]);
+});
+
+test('本地文稿：projectId 格式、save/list/read/delete 请求与 autosave 状态', async () => {
+  const id = LH_L1.makeProjectId();
+  assert.match(id, /^\d{8}-\d{4}$/);
+
+  const calls = [];
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (url, init) => {
+      calls.push({ url, init });
+      const payload = String(url).indexOf('/list') >= 0
+        ? { ok: true, docs: [{ id, title: '稿' }] }
+        : String(url).indexOf('/read') >= 0
+          ? { ok: true, id, doc: { schema: 1, project: id, title: '稿', blocks: [], outline: [], meta: {} } }
+          : { ok: true, id };
+      return new Response(JSON.stringify(payload), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+
+    LH_L1.setDoc({ title: '稿', project: id, blocks: [], meta: {} }, { autosave: false });
+    const list = await LH_L1.listDocs();
+    assert.deepEqual(list, [{ id, title: '稿' }]);
+    const doc = await LH_L1.readDoc(id);
+    assert.equal(doc.project, id);
+    await LH_L1.deleteDoc(id);
+    const res = await LH_L1.flushAutosave();
+    assert.equal(res.ok, true);
+    assert.equal(LH_L1.getSaveState().state, 'saved');
+  } finally {
+    globalThis.fetch = originalFetch;
+    LH_L1.clearDoc();
+  }
+
+  assert.equal(calls.length, 4);
+  assert.equal(calls[0].url, '/lunheng-doc/list');
+  assert.equal(calls[0].init.headers['x-lunheng-doc'], '1');
+  assert.equal(calls[1].url, '/lunheng-doc/read?id=' + encodeURIComponent(id));
+  assert.equal(calls[2].url, '/lunheng-doc/delete?id=' + encodeURIComponent(id));
+  assert.equal(calls[2].init.method, 'POST');
+  assert.equal(calls[3].url, '/lunheng-doc/save');
+  assert.equal(calls[3].init.method, 'POST');
+  assert.equal(calls[3].init.headers['x-lunheng-doc'], '1');
+  assert.equal(calls[3].init.headers['content-type'], 'application/json');
+  const body = JSON.parse(calls[3].init.body);
+  assert.equal(body.id, id);
+  assert.equal(body.doc.project, id);
+});
+
+test('autosave：修改后 2 秒防抖', async () => {
+  const id = LH_L1.makeProjectId();
+  const originalFetch = globalThis.fetch;
+  const originalSetTimeout = globalThis.setTimeout;
+  const originalClearTimeout = globalThis.clearTimeout;
+  const originalWindow = globalThis.window;
+  let scheduled = null;
+  let saved = 0;
+  try {
+    globalThis.window = {
+      addEventListener() {},
+      localStorage: undefined,
+    };
+    globalThis.setTimeout = function (fn, ms) { scheduled = { fn, ms }; return 1; };
+    globalThis.clearTimeout = function () {};
+    globalThis.fetch = async () => {
+      saved += 1;
+      return new Response(JSON.stringify({ ok: true, id }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+
+    LH_L1.setDoc({ title: '防抖稿', project: id, blocks: [], meta: {} }, { autosave: false });
+    LH_L1.setDoc({ title: '防抖稿', project: id, blocks: [], meta: {} });
+    assert.ok(scheduled, 'setDoc 应排一个 autosave 定时器');
+    assert.equal(scheduled.ms, LH_L1.AUTOSAVE_MS);
+    assert.equal(saved, 0, '2 秒内不应立即发请求');
+    scheduled.fn();
+    await new Promise((r) => originalSetTimeout(r, 10));
+    assert.equal(saved, 1);
+    assert.equal(LH_L1.getSaveState().state, 'saved');
+  } finally {
+    globalThis.fetch = originalFetch;
+    globalThis.setTimeout = originalSetTimeout;
+    globalThis.clearTimeout = originalClearTimeout;
+    if (originalWindow === undefined) delete globalThis.window;
+    else globalThis.window = originalWindow;
+    LH_L1.clearDoc();
+  }
+});
+
+test('设置：fetchStatus / saveKeys 的路径、头与请求体正确', async () => {
+  const calls = [];
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (url, init) => {
+      calls.push({ url, init });
+      return new Response(JSON.stringify({ ok: true, providers: { deepseek: { configured: true } } }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+    const status = await LH_L1.fetchStatus();
+    assert.equal(status.ok, true);
+    const saved = await LH_L1.saveKeys({ deepseek: '  sk-test-12345678  ', kimi: '', ignored: 'x' });
+    assert.equal(saved.ok, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].url, '/lunheng-edit/status');
+  assert.equal(calls[0].init.method, 'GET');
+  assert.equal(calls[0].init.headers['x-lunheng-edit'], '1');
+  assert.equal(calls[1].url, '/lunheng-edit/keys');
+  assert.equal(calls[1].init.method, 'POST');
+  assert.equal(calls[1].init.headers['x-lunheng-edit'], '1');
+  assert.equal(calls[1].init.headers['content-type'], 'application/json');
+  assert.deepEqual(JSON.parse(calls[1].init.body), { deepseek: 'sk-test-12345678' });
 });
 
 test('streamDraft：HTTP 409 会抛出带 code 的错误', async () => {
@@ -202,4 +373,318 @@ test('streamDraft：HTTP 409 会抛出带 code 的错误', async () => {
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+// ── 阶段 4：分块改写 ──────────────────────────────────────────────────────────
+
+function resetEdits() {
+  LH_L1.resetAllEdits();
+  resetCfg();
+}
+
+function sseResponse(frames) {
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(frames.join('')));
+      controller.close();
+    },
+  });
+  return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+}
+
+async function waitFor(predicate, label, timeoutMs = 1500) {
+  const started = Date.now();
+  while (!predicate()) {
+    if (Date.now() - started > timeoutMs) throw new Error('等待超时：' + label);
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}
+
+test('改写：客户端操作表与宿主 OP_SPEC 完全一致', () => {
+  assert.deepEqual(LH_L1.EDIT_OPS.map((o) => o.op), Object.keys(OP_SPEC));
+  for (const item of LH_L1.EDIT_OPS) {
+    assert.equal(item.label, OP_SPEC[item.op].label, `${item.op} 标签不一致`);
+    assert.ok(item.hint && item.hint.length > 4, `${item.op} 缺少提示语`);
+  }
+  assert.equal(LH_L1.editOpByCode('academic').label, '学术化');
+  assert.equal(LH_L1.editOpByCode('nope'), null);
+  assert.equal(LH_L1.editOpLabel('nope'), '改写');
+});
+
+test('改写：请求体 trim style，带 model，非法 op / blockId 被本地挡下', () => {
+  assert.deepEqual(LH_L1.buildEditRequest('b1-2', 'expand', '原文'), {
+    blockId: 'b1-2',
+    op: 'expand',
+    text: '原文',
+    model: 'deepseek',
+  });
+  assert.deepEqual(LH_L1.buildEditRequest('b1-2', 'rewrite', '原文', '  简洁  ', 'kimi'), {
+    blockId: 'b1-2',
+    op: 'rewrite',
+    text: '原文',
+    style: '简洁',
+    model: 'kimi',
+  });
+
+  assert.throws(() => LH_L1.buildEditRequest('b1-2', 'nope', '原文'), /未知改写操作/);
+  assert.throws(() => LH_L1.buildEditRequest('bad id!', 'expand', '原文'), /blockId 非法/);
+});
+
+test('改写：SSE 状态机 idle→requesting→streaming→diff，请求与结果都对', async () => {
+  resetEdits();
+  // acceptEdit 需要真实 block 才能写回：b1-2 是第二段。
+  const draft = LH_L1.makeDoc('# 标题\n\n甲段。\n\n乙段。', { topic: '题目' });
+  LH_L1.setDoc(draft);
+  assert.ok(draft.blocks.some((b) => b.id === 'b1-2'));
+
+  const calls = [];
+  const states = [];
+  const off = LH_L1.subscribeEdits((s) => { if (s) states.push(s.state); });
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (url, init) => {
+      calls.push({ url, init });
+      return sseResponse([
+        'event: start\ndata: {"requestId":"r1","provider":"echo"}\n\n',
+        'event: delta\ndata: {"text":"改写"}\n\n',
+        'event: delta\ndata: {"text":"结果"}\n\n',
+        'event: done\ndata: {"requestId":"r1","provider":"echo","text":"改写结果","ms":42}\n\n',
+      ]);
+    };
+    const promise = LH_L1.streamEdit('b1-2', 'expand', '原文');
+    assert.equal(LH_L1.getEditState('b1-2').state, 'requesting', '调用后应立即进入 requesting');
+    await promise;
+  } finally {
+    globalThis.fetch = originalFetch;
+    off();
+  }
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, '/lunheng-edit/edit');
+  assert.equal(calls[0].init.method, 'POST');
+  assert.equal(calls[0].init.headers['x-lunheng-edit'], '1');
+  assert.deepEqual(JSON.parse(calls[0].init.body), { blockId: 'b1-2', op: 'expand', text: '原文', model: 'deepseek' });
+
+  assert.equal(states[0], 'requesting');
+  assert.ok(states.includes('streaming'));
+  assert.equal(states[states.length - 1], 'diff');
+
+  const st = LH_L1.getEditState('b1-2');
+  assert.equal(st.state, 'diff');
+  assert.equal(st.result, '改写结果');
+  assert.equal(st.ms, 42);
+  assert.equal(st.provider, 'echo');
+  assert.equal(st.requestId, 'r1');
+  assert.equal(st.deltas, 2);
+
+  // 阶段 5：接受写回 doc、旧文本入 undo 栈、该块 edit 清空。
+  const r = LH_L1.acceptEdit(LH_L1.getState(), 'b1-2');
+  assert.equal(r.ok, true);
+  LH_L1.setDoc(r.state.doc, { keepEdits: true });
+  LH_L1.setUndo(r.state.undo);
+  const after = LH_L1.getDoc().blocks.find((b) => b.id === 'b1-2');
+  assert.equal(after.text, '改写结果');
+  assert.equal(after.rev, 1);
+  assert.equal(after.history.length, 1);
+  assert.equal(after.history[0].op, 'expand');
+  assert.equal(LH_L1.getEditState('b1-2').state, 'idle');
+  assert.equal(LH_L1.getUndoStack('b1-2').length, 1);
+  assert.equal(LH_L1.getUndoStack('b1-2')[0].text, '乙段。');
+
+  // 换稿/清空必须让旧块的改写状态与撤销栈一起归零。
+  LH_L1.setDoc(LH_L1.makeDoc('# 新稿\n\n新正文', { topic: '新题目' }));
+  assert.deepEqual(LH_L1.listEdits(), {});
+  assert.equal(LH_L1.getEditState('b1-2').state, 'idle');
+  assert.equal(LH_L1.getUndoStack('b1-2').length, 0);
+  resetEdits();
+  LH_L1.clearDoc();
+});
+
+test('改写：单块失败只污染该块，reject 能回到 idle', async () => {
+  resetEdits();
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => new Response(
+      JSON.stringify({ error: { code: 'no-key', message: '未配置 DeepSeek Key' } }),
+      { status: 409, headers: { 'content-type': 'application/json' } },
+    );
+    await assert.rejects(
+      () => LH_L1.streamEdit('b1-2', 'condense', '文本'),
+      (err) => err.code === 'no-key' && /未配置/.test(err.message),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  const failed = LH_L1.getEditState('b1-2');
+  assert.equal(failed.state, 'error');
+  assert.equal(failed.code, 'no-key');
+  assert.match(failed.error, /未配置/);
+
+  // 隔壁块完全不受影响。
+  assert.equal(LH_L1.getEditState('b1-3').state, 'idle');
+
+  assert.equal(LH_L1.rejectEdit('b1-2'), true);
+  assert.equal(LH_L1.getEditState('b1-2').state, 'idle');
+  resetEdits();
+});
+
+test('改写：取消会 abort 上游并把该块清回 idle', async () => {
+  resetEdits();
+  const originalFetch = globalThis.fetch;
+  let aborted = false;
+  try {
+    globalThis.fetch = async (url, init) => {
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('event: start\ndata: {"provider":"echo"}\n\n'));
+          if (init.signal) {
+            init.signal.addEventListener('abort', () => {
+              aborted = true;
+              try {
+                const err = new Error('aborted');
+                err.name = 'AbortError';
+                controller.error(err);
+              } catch { /* 流可能已关 */ }
+            });
+          }
+        },
+      });
+      return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    };
+
+    const promise = LH_L1.streamEdit('b1-2', 'expand', '原文');
+    await waitFor(() => LH_L1.getEditState('b1-2').state === 'streaming', '进入 streaming');
+    assert.equal(LH_L1.cancelEdit('b1-2'), true);
+    assert.equal(LH_L1.getEditState('b1-2').state, 'idle');
+    const settled = await Promise.allSettled([promise]);
+    assert.equal(settled[0].status, 'fulfilled', '取消按约定是 resolve（状态回 idle），不是 reject');
+    assert.equal(aborted, true, '取消必须真的 abort 上游');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  resetEdits();
+});
+
+test('改写：done 带空文本判 empty-result，不进入 diff', async () => {
+  resetEdits();
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => sseResponse([
+      'event: start\ndata: {"provider":"echo"}\n\n',
+      'event: done\ndata: {"provider":"echo","text":"   ","ms":5}\n\n',
+    ]);
+    await LH_L1.streamEdit('b1-2', 'condense', '原文');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  const st = LH_L1.getEditState('b1-2');
+  assert.equal(st.state, 'error');
+  assert.equal(st.code, 'empty-result');
+  resetEdits();
+});
+
+test('改写：流结束但没有 done 判 stream-ended，不会永远停在 streaming', async () => {
+  resetEdits();
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => sseResponse([
+      'event: start\ndata: {"provider":"echo"}\n\n',
+      'event: delta\ndata: {"text":"半截"}\n\n',
+    ]);
+    await LH_L1.streamEdit('b1-2', 'expand', '原文');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  const st = LH_L1.getEditState('b1-2');
+  assert.equal(st.state, 'error');
+  assert.equal(st.code, 'stream-ended');
+  resetEdits();
+});
+
+test('改写：done 之后的迟到帧被丢弃（diff 不被改回 streaming/error）', async () => {
+  resetEdits();
+  const originalFetch = globalThis.fetch;
+  try {
+    // 同一 chunk 里 done 之后再塞 delta + error：真实服务端不会这么发，但传输层异常时要有兜底。
+    globalThis.fetch = async () => sseResponse([
+      'event: start\ndata: {"provider":"echo"}\n\n',
+      'event: done\ndata: {"provider":"echo","text":"最终结果","ms":9}\n\n',
+      'event: delta\ndata: {"text":"迟到"}\n\n',
+      'event: error\ndata: {"code":"timeout","message":"迟到错误"}\n\n',
+    ]);
+    await LH_L1.streamEdit('b1-2', 'expand', '原文');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  const st = LH_L1.getEditState('b1-2');
+  assert.equal(st.state, 'diff');
+  assert.equal(st.result, '最终结果');
+  resetEdits();
+});
+
+test('改写：SSE error 之后传输层再断，保留上游错误码', async () => {
+  resetEdits();
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => {
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('event: error\ndata: {"code":"timeout","message":"上游超时"}\n\n'));
+          setTimeout(() => {
+            const err = new Error('socket hang up');
+            err.code = 'network-error';
+            try { controller.error(err); } catch { /* 已关闭 */ }
+          }, 5);
+        },
+      });
+      return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    };
+    await LH_L1.streamEdit('b1-2', 'expand', '原文');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  const st = LH_L1.getEditState('b1-2');
+  assert.equal(st.state, 'error');
+  assert.equal(st.code, 'timeout');
+  assert.match(st.error, /上游超时/);
+  resetEdits();
+});
+
+test('改写：换稿默认清空改写状态，keepEdits 则保留（阶段 5 写回入口）', async () => {
+  resetEdits();
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => sseResponse([
+      'event: start\ndata: {"provider":"echo"}\n\n',
+      'event: done\ndata: {"provider":"echo","text":"改后","ms":3}\n\n',
+    ]);
+    await LH_L1.streamEdit('b1-2', 'expand', '原文');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.equal(LH_L1.getEditState('b1-2').state, 'diff');
+
+  LH_L1.setDoc(LH_L1.makeDoc('# 同一稿\n\n正文', { topic: '题目' }), { keepEdits: true });
+  assert.equal(LH_L1.getEditState('b1-2').state, 'diff', 'keepEdits 不应清掉其他块的 diff');
+
+  LH_L1.setDoc(LH_L1.makeDoc('# 换稿\n\n正文', { topic: '题目' }));
+  assert.equal(LH_L1.getEditState('b1-2').state, 'idle', '默认换稿应清空所有改写状态');
+  resetEdits();
+  LH_L1.clearDoc();
+});
+
+test('改写：非法参数写 error 状态并 reject，不打扰其它块', async () => {
+  resetEdits();
+  await assert.rejects(() => LH_L1.streamEdit('b1-2', 'nope', '原文'), /未知改写操作/);
+  assert.equal(LH_L1.getEditState('b1-2').state, 'error');
+  assert.equal(LH_L1.getEditState('b1-2').code, 'bad-op');
+  assert.equal(LH_L1.getEditState('b1-3').state, 'idle');
+
+  await assert.rejects(() => LH_L1.streamEdit('b1-2', 'expand', '   '), /原文不能为空/);
+  assert.equal(LH_L1.getEditState('b1-2').code, 'empty-text');
+
+  await assert.rejects(() => LH_L1.streamEdit('bad id!', 'expand', '原文'), /blockId 非法/);
+  assert.equal(LH_L1.getEditState('bad id!').code, 'bad-block-id');
+  resetEdits();
 });

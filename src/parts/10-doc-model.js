@@ -218,6 +218,9 @@ var LH_DOC = (function () {
       title: meta.title || '',
       meta: {
         scenario: meta.scenario || '',
+        tone: meta.tone || '',
+        model: meta.model || '',
+        requirements: typeof meta.requirements === 'string' ? meta.requirements : '',
         words: meta.words || 0,
         lang: meta.lang || 'zh',
       },
@@ -257,6 +260,38 @@ var LH_DOC = (function () {
       stack.push({ level: b.level, children: node.children });
     }
     return roots;
+  }
+
+  /** 大纲树 → 扁平导航项（depth 从 0 起）。L2 大纲栏与「滚动高亮」共用这一份口径。 */
+  function flattenOutline(outline) {
+    var out = [];
+    function walk(nodes, depth) {
+      for (var i = 0; i < (nodes || []).length; i++) {
+        var n = nodes[i];
+        if (!n) continue;
+        out.push({ blockId: n.blockId, level: n.level, title: n.title, depth: depth });
+        walk(n.children, depth + 1);
+      }
+    }
+    walk(outline, 0);
+    return out;
+  }
+
+  /**
+   * 滚动高亮：`tops` 与 `entries` 等长，是各章节相对滚动容器顶部的距离（px，可为负）。
+   * 取「已经越过阈值线的最后一个标题」；一个都没越过时取第一个。
+   * 缺 DOM 的项（`Infinity` / `NaN`）**跳过**，不能当成「已越过」点亮一个测量不到的章节。
+   * 纯函数：DOM 只负责量距离，判定口径可单测。
+   */
+  function pickActiveHeading(entries, tops, threshold) {
+    if (!entries || !entries.length) return null;
+    var limit = Number.isFinite(threshold) ? threshold : 24;
+    var active = entries[0].blockId;
+    for (var i = 0; i < entries.length; i++) {
+      if (!tops || !Number.isFinite(tops[i])) continue;
+      if (tops[i] <= limit) active = entries[i].blockId;
+    }
+    return active;
   }
 
   // ── 序列化：块数组 → Markdown ───────────────────────────────────────────────
@@ -429,8 +464,9 @@ var LH_DOC = (function () {
     var removed = 0;
     for (var i = 0; i < (ops || []).length; i++) {
       var op = ops[i];
-      if (op.type === 'ins') added += op.text.length;
-      else if (op.type === 'del') removed += op.text.length;
+      // 与 diffChars 的 Array.from 码点口径一致：emoji 记 1，不按 UTF-16 单元记 2。
+      if (op.type === 'ins') added += Array.from(op.text).length;
+      else if (op.type === 'del') removed += Array.from(op.text).length;
     }
     return { added: added, removed: removed };
   }
@@ -501,6 +537,8 @@ var LH_DOC = (function () {
     assignIds: assignIds,
     createDoc: createDoc,
     buildOutline: buildOutline,
+    flattenOutline: flattenOutline,
+    pickActiveHeading: pickActiveHeading,
     serializeBlock: serializeBlock,
     serializeBlocks: serializeBlocks,
     serializeDoc: serializeDoc,

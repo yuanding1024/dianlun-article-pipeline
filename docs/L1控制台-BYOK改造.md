@@ -63,7 +63,7 @@ L1 控制台右上角「⚙️ 设置」→ 两个 `type=password` 输入框（D
 ## 6. 测试
 
 ```powershell
-cd "<repo-root>"
+cd /path/to/lunheng-article-pipeline
 node tests/edit-route.test.mjs    # 28 项（含多模型 / /keys / 长 prompt）
 node tests/l1-core.test.mjs       # 23 项
 node tests/l1-ui-smoke.mjs        # 13 项（含设置弹窗）

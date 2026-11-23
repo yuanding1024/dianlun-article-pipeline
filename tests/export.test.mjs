@@ -354,7 +354,7 @@ test('escapeHtml：五个实体，空值安全', () => {
 
 test('inlineHtml：四种标记按 code → link → bold → italic 生效', () => {
   assert.equal(LH_EXPORT.inlineHtml('`代码`'), '<code>代码</code>');
-  assert.equal(LH_EXPORT.inlineHtml('[文字](https://a.com/x)'), '<a href="https://a.com/x">文字</a>');
+  assert.equal(LH_EXPORT.inlineHtml('[文字](https://a.com/x)'), '<a href="https://a.com/x" rel="noopener noreferrer">文字</a>');
   assert.equal(LH_EXPORT.inlineHtml('**粗**'), '<b>粗</b>');
   assert.equal(LH_EXPORT.inlineHtml('__粗2__'), '<b>粗2</b>');
   assert.equal(LH_EXPORT.inlineHtml('*斜*'), '<i>斜</i>');
@@ -373,11 +373,41 @@ test('inlineHtml：恶意文本不漏出，代码/URL 里的 * 与 _ 不被二�
   // 代码内容里的 * 是代码，不是斜体；URL 里的 _ 也不能被改成 <i>。
   assert.equal(LH_EXPORT.inlineHtml('`a*b*c`'), '<code>a*b*c</code>');
   const link = LH_EXPORT.inlineHtml('[a_b](http://x/y_z)');
-  assert.equal(link, '<a href="http://x/y_z">a_b</a>');
+  assert.equal(link, '<a href="http://x/y_z" rel="noopener noreferrer">a_b</a>');
   assert.ok(!link.includes('<i>'));
 });
 
 // ── 7. HTML 正文片段 ────────────────────────────────────────────────────────
+
+test('inlineHtml：恶意链接 scheme 不透出（javascript:/data: 退化为纯文本）', () => {
+  // 开源前安全审查 F-1：文本已转义（`"` → &quot;，属性无法截断），
+  // 但 scheme 此前没人管——导出的 .doc/.html 是拿浏览器打开的，等于分发 XSS 载荷。
+  const js = LH_EXPORT.inlineHtml('[点我](javascript:alert%281%29)');
+  assert.ok(!/<a/i.test(js), 'javascript: 链接不得生成 <a>');
+  assert.ok(!/javascript:/i.test(js), 'javascript: 不得出现在输出里');
+  assert.equal(js, '点我', '只留可见文字，不静默删词');
+
+  const jsv = LH_EXPORT.inlineHtml('[x](JaVaScRiPt:alert)');
+  assert.ok(!/<a/i.test(jsv), '大小写混写同样要拦');
+
+  const dataUrl = LH_EXPORT.inlineHtml('[图](data:text/html;base64,PHNjcmlwdD4=)');
+  assert.ok(!/<a/i.test(dataUrl), 'data: 链接不得生成 <a>');
+
+  const vb = LH_EXPORT.inlineHtml('[v](vbscript:msgbox)');
+  assert.ok(!/<a/i.test(vb), 'vbscript: 链接不得生成 <a>');
+
+  // 白名单内的仍要是链接，且带 rel 防 reverse tabnabbing。
+  const http = LH_EXPORT.inlineHtml('[首页](https://example.com/a?b=1)');
+  assert.equal(http, '<a href="https://example.com/a?b=1" rel="noopener noreferrer">首页</a>');
+  assert.match(LH_EXPORT.inlineHtml('[信](mailto:a@b.com)'), /^<a href="mailto:a@b\.com"/);
+  assert.match(LH_EXPORT.inlineHtml('[本页](#anchor)'), /^<a href="#anchor"/, '锚点不是 scheme，必须放行');
+  assert.match(LH_EXPORT.inlineHtml('[文](./a.md)'), /^<a href="\.\/a\.md"/, '相对路径必须放行');
+
+  // 白名单函数本体：空值/纯空白的边界。
+  assert.equal(LH_EXPORT.safeHref(''), null);
+  assert.equal(LH_EXPORT.safeHref('   '), null);
+  assert.equal(LH_EXPORT.safeHref('HTTPS://A'), 'HTTPS://A');
+});
 
 test('toBodyHtml：表格跳过 |---| 分隔行，首行 th、其余 td', () => {
   const doc = {

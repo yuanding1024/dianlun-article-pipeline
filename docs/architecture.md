@@ -74,3 +74,15 @@ Mermaid 源码 4 张图（装载面 / 编排面 / 门禁面 / 修订回环）：
 | `lib/client.js` + L1/L2 | 浏览器半边：**L1 表单与 L2 预览台共用 `sidebar.panellist` + `main`**（点侧栏「论衡运行」进入表单，生成后原地切预览；**不占用** `conversation.input.dock`）；L1 = 30 个分组场景 + 语气 + 模型 + 长要求 + ⚙️ Key 设置 +「切换工作台」，有旧稿时用自绘「新建 / 覆盖」二选一弹窗（新建换秒级 `projectId`、旧稿留历史；覆盖沿用原 id）；预览台 = 280px 大纲 + 历史文稿 + 分块正文 + 悬停【扩写/精简/学术化/重写】+ diff + 撤销 +「切换工作台」+ **导出下拉（Word `.doc` / PDF 打印 / Markdown / TXT，零依赖，见 `src/parts/50-export.js`）** + Ctrl/Cmd+S 手动保存。草稿主存储为 `/lunheng-doc`（2 s 防抖 autosave + 失焦 flush + `saveNow()` 立即落盘），localStorage 仅降级备份；生成/改写走 `/lunheng-edit`，Key 只经 `/keys` 上行、不回显 | 随面板 | 同面板 |
 
 **共同口径**：以上模块都**零第三方依赖**；除模型桥（仅在用户点生成/改写时把**当前段落或题目**发往用户配置的模型服务）外，**不主动外发网络请求**；项目数据面默认只读，**唯一客户端写面 = `/lunheng-doc` 写 `run/<id>/doc.json`**。写盘例外逐条写明：`lunheng_m_gate` 传 `report` 时写门报告（受可写范围围栏）；面板注册与诊断经 `writePanelStatus()` 写 `lunheng-panel-status.json`（不含项目内容）；监听器默认只标记。所有路径判定统一走 `lib/run-path-fence.mjs` 的**三层围栏**（词法 → 结构 → realpath 物理层），**新入口不得自写一套**（审计 §优化方向 2）。逐项信任边界与残余风险见 [`SECURITY.md`](../SECURITY.md)。
+
+## v20 阶段 7–8 增补（导出 / 字数 / 引导）
+
+阶段 7 与阶段 8 **没有新增任何 HTTP 面**，改动全部落在「提示词组装 + 客户端渲染 + 导出序列化」三处：
+
+| 关注点 | 落点 | 机制 |
+|---|---|---|
+| 初稿字数 | `lib/edit.mjs` 的 `draftWordBudget()` | 由目标字数反推章节数 / 节内段数 / 段落字数带，并保证 `段数 × 每段上限 ≤ 硬上限`（目标 +100，夹在 20000 内）。旧版写死「3–5 节 × 每节 3–6 段 × 每段 150–300 字」，下限 1350 字——600 字目标注定写爆，这是「模型不听话」的真实根因 |
+| 字数预警 | `src/parts/40-doc-view.js` 的 `wordOverState()` | 实际汉字数 > 目标 × 115% 时徽标标红 + 提示【精简】；用整数交叉相乘判阈值，不做 `0.15` 浮点比较；导入稿（`meta.words=0`）不告警 |
+| 新手引导 | `src/parts/30-l1-console.js` + `20-l1-core.js` | 首次打开 L1 弹三步卡片；点「开始使用」写 `localStorage['lunheng_has_seen_guide']='1'`，之后不再弹 |
+| 导出序列化 | `src/parts/50-export.js` | 纯客户端：Block → Markdown / TXT / HTML / Word-HTML，**不写盘、不联网**；`escapeHtml` 全转义，`[标签](URL)` 只放行 `http/https/mailto` 与相对路径（`safeHref`），`javascript:` / `data:` 退化为纯文本 |
+

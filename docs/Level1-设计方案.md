@@ -108,7 +108,7 @@ idle ──点生成──▶ 校验失败 ──▶ error（表单保留）
 ### 4.1 自动化
 
 ```powershell
-cd "<repo-root>"
+cd /path/to/lunheng-article-pipeline
 node tests/doc-model.test.mjs
 node tests/edit-route.test.mjs
 node tests/l1-core.test.mjs

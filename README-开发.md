@@ -171,7 +171,7 @@ node build/build-client.mjs --check
 把 profile 的依赖从 registry 版本改成指向本目录：
 
 ```json
-"lunheng-article-pipeline": "link:<repo-root>"
+"lunheng-article-pipeline": "link:../lunheng-article-pipeline"
 ```
 
 然后用 DSH 自带的 pnpm 重新安装一次（会备份 `package.json`），重启 DSH。

@@ -166,6 +166,28 @@ var LH_EXPORT = (function () {
   }
 
   /**
+   * 链接 scheme 白名单（开源前安全审查 F-1 修复）。
+   *
+   * 病灶：`[标签](URL)` 的 URL 此前**原样**拼进 `<a href="…">`。文本已经转义，
+   * 所以属性截断（`"` 注入）本来就不可能；但**scheme**没人管：
+   * `[点我](javascript:alert%281%29)` 会生成一个点了就执行的链接——导出的
+   * `.doc` / `.html` 是拿浏览器打开的，这等于把文档当 XSS 载荷分发。
+   * `data:text/html` / `vbscript:` 同理。
+   *
+   * 判据：有 scheme 的只放行 http / https / mailto；没有 scheme 的是相对路径或锚点，放行。
+   * 不安全 scheme 一律**退化成纯文本**（保留可见文字，不生成链接）——不静默删词，
+   * 也不换成 `#`（换 `#` 会让读者以为点了没反应，反而更难发现）。
+   */
+  function safeHref(raw) {
+    var url = String(raw == null ? '' : raw).trim();
+    if (!url) return null;
+    if (/^[a-z][a-z0-9+.-]*:/i.test(url)) {
+      return /^(https?|mailto):/i.test(url) ? url : null;
+    }
+    return url;
+  }
+
+  /**
    * 行内标记：先 escapeHtml 再加标记（顺序不能反）。
    * 为什么先用占位符把 code / link 摘出来：后续的粗体/斜体规则若直接扫已经生成的
    * <code>/<a href>，会把代码内容与 URL 里的 * 或 _ 当成斜体标记（例如 `a*b*c`
@@ -187,7 +209,10 @@ var LH_EXPORT = (function () {
         return keep('<code>' + code + '</code>');
       })
       .replace(/\[([^\]\n]*)\]\(([^()\s]+)\)/g, function (m, label, url) {
-        return keep('<a href="' + url + '">' + label + '</a>');
+        // 不安全 scheme → 只留文字，不生成 <a>（见 safeHref 注释）。
+        var href = safeHref(url);
+        if (!href) return label;
+        return keep('<a href="' + href + '" rel="noopener noreferrer">' + label + '</a>');
       })
       .replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>')
       .replace(/__([^_\n]+)__/g, '<b>$1</b>')
@@ -622,6 +647,7 @@ var LH_EXPORT = (function () {
     docTitleOf: docTitleOf,
     filenameFor: filenameFor,
     escapeHtml: escapeHtml,
+    safeHref: safeHref,
     inlineHtml: inlineHtml,
     toMarkdown: toMarkdown,
     toText: toText,

@@ -159,7 +159,7 @@ function makePrintEnv(opts) {
 // ── 1. 格式表 ────────────────────────────────────────────────────────────────
 
 test('FORMATS：顺序与字段冻结，formatByCode 大小写不敏感、未知返回 null', () => {
-  assert.equal(LH_EXPORT.VERSION, '20.7.0');
+  assert.equal(LH_EXPORT.VERSION, '20.0.0');
   assert.equal(LH_EXPORT.STYLE_ID, 'lh-v20-style');
   assert.equal(LH_EXPORT.PRINT_ROOT_ID, 'lh-print-root');
   assert.equal(LH_EXPORT.DOC_BOM, '\uFEFF');
@@ -673,6 +673,6 @@ test('exports.__v20：part 50 自己补挂 LH_EXPORT（part 40 先求值拿不�
     'var exports = { __v20: {} };\n' + docSrc + '\n' + exportSrc + '\nreturn exports.__v20;',
   )();
   assert.equal(typeof bundled.LH_EXPORT, 'object');
-  assert.equal(bundled.LH_EXPORT.VERSION, '20.7.0');
+  assert.equal(bundled.LH_EXPORT.VERSION, '20.0.0');
   assert.equal(bundled.LH_EXPORT.FORMATS.length, 4);
 });

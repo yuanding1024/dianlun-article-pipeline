@@ -14,7 +14,7 @@
 var LH_EXPORT = (function () {
   'use strict';
 
-  var VERSION = '20.7.0';
+  var VERSION = '20.0.0';
   var STYLE_ID = 'lh-v20-style';
   var PRINT_ROOT_ID = 'lh-print-root';
   // Word 只认 BOM 判 UTF-8：没有它，中文 .doc 在部分 Office 版本里会变乱码。

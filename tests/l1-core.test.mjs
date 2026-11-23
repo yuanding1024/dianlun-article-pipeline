@@ -56,6 +56,13 @@ test('配置：默认值 / 保存后读回 / 坏存档回落', () => {
   });
 });
 
+test('新手引导：键名固定为 lunheng_has_seen_guide，未看过 → 标记后变已看过', () => {
+  assert.equal(LH_L1.LS_GUIDE, 'lunheng_has_seen_guide', '键名由产品侧指定，别跟随其它键的点号风格');
+  assert.equal(LH_L1.hasSeenGuide(), false, '首次运行应先弹引导');
+  LH_L1.markGuideSeen();
+  assert.equal(LH_L1.hasSeenGuide(), true, '标记后写 localStorage，下次不再弹');
+});
+
 test('校验：空题 / 短题 / 越界字数 / 未知场景 / 语气与模型都被拦下', () => {
   assert.equal(LH_L1.validate({ scenario: 'course', topic: '', words: 3000 }), '题目至少 2 个字');
   assert.equal(LH_L1.validate({ scenario: 'course', topic: 'x', words: 3000 }), '题目至少 2 个字');
@@ -243,7 +250,8 @@ test('streamDraft：请求路径 / 头 / 体正确，并把事件分发给 UI', 
 
 test('本地文稿：projectId 格式、save/list/read/delete 请求与 autosave 状态', async () => {
   const id = LH_L1.makeProjectId();
-  assert.match(id, /^\d{8}-\d{4}$/);
+  // 阶段 7：精度从分钟升到秒（YYYYMMDD-HHmmss）——同一分钟连点两次生成不再覆盖同一个 run/<id>/doc.json。
+  assert.match(id, /^\d{8}-\d{6}$/);
 
   const calls = [];
   const originalFetch = globalThis.fetch;
@@ -688,3 +696,113 @@ test('改写：非法参数写 error 状态并 reject，不打扰其它块', asy
   assert.equal(LH_L1.getEditState('bad id!').code, 'bad-block-id');
   resetEdits();
 });
+
+// ── 阶段 7：秒级 projectId + 手动保存 ─────────────────────────────────────────
+
+test('projectId：秒级精度，同一秒内连续调用顺延 1 秒，时钟回拨也保持单调', () => {
+  // 用一个远期固定时间，避免与其它用例共享的单调游标互相干扰。
+  const t = new Date(2099, 0, 2, 3, 4, 5);
+  const a = LH_L1.makeProjectId(t);
+  assert.equal(a, '20990102-030405', '格式必须是 YYYYMMDD-HHmmss（本地时间、两位补零）');
+
+  const b = LH_L1.makeProjectId(t);
+  assert.equal(b, '20990102-030406', '同一秒内第二次调用必须顺延 1 秒，绝不返回同一个 id');
+
+  const c = LH_L1.makeProjectId(t);
+  assert.equal(c, '20990102-030407');
+
+  // 时钟回拨：传入更早的时间也不能撞已有 id（字符串比较即时间序）。
+  const d = LH_L1.makeProjectId(new Date(2099, 0, 2, 3, 4, 4));
+  assert.ok(d > c, '回拨时必须仍然单调递增，实际得到 ' + d);
+  assert.match(d, /^\d{8}-\d{6}$/);
+});
+
+test('saveNow：立刻落盘（不等防抖）、返回结果、无稿时如实失败', async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  LH_L1.clearDoc();
+  try {
+    globalThis.fetch = async (url, init) => {
+      calls.push({ url, init });
+      return new Response(JSON.stringify({ ok: true, id: 'x' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+
+    const noDoc = await LH_L1.saveNow();
+    assert.deepEqual(noDoc, { ok: false, reason: 'no-doc' });
+    assert.equal(calls.length, 0, '没有稿子时不应发请求');
+
+    const id = LH_L1.makeProjectId();
+    LH_L1.setDoc({ schema: 1, project: id, title: '手存稿', blocks: [], outline: [], meta: {} }, { autosave: false });
+    const res = await LH_L1.saveNow();
+    assert.equal(res.ok, true);
+    assert.equal(res.id, id);
+    assert.ok(res.at > 0);
+    assert.equal(LH_L1.getSaveState().state, 'saved');
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, '/lunheng-doc/save');
+    assert.equal(calls[0].init.method, 'POST');
+    assert.equal(calls[0].init.headers['x-lunheng-doc'], '1');
+    assert.equal(JSON.parse(calls[0].init.body).id, id);
+  } finally {
+    globalThis.fetch = originalFetch;
+    LH_L1.clearDoc();
+  }
+});
+
+test('saveNow：宿主拒绝时返回 ok:false 并把错误写进保存状态（不抛）', async () => {
+  const originalFetch = globalThis.fetch;
+  const id = LH_L1.makeProjectId();
+  try {
+    globalThis.fetch = async () => new Response(JSON.stringify({ ok: false, error: { code: 'bad-id', message: 'id 非法' } }), {
+      status: 400,
+      headers: { 'content-type': 'application/json' },
+    });
+    LH_L1.setDoc({ schema: 1, project: id, title: '失败稿', blocks: [], outline: [], meta: {} }, { autosave: false });
+    const res = await LH_L1.saveNow();
+    assert.equal(res.ok, false);
+    assert.match(String(res.reason), /id 非法/);
+    assert.equal(LH_L1.getSaveState().state, 'error');
+  } finally {
+    globalThis.fetch = originalFetch;
+    LH_L1.clearDoc();
+  }
+});
+
+// ── 阶段 7 追加需求：导入外部文本 ───────────────────────────────────────────
+
+test('importDoc：外部文本按 parseMarkdown 口径落 Block，分配秒级 projectId，不改写正文', () => {
+  const text = '第一章 导言\n\n这是一段外部文本。\n\n## 小节\n\n- 要点一\n- 要点二';
+  const before = LH_L1.getDoc();
+  const doc = LH_L1.importDoc(text, { model: 'kimi' });
+
+  // 解析口径与文档模型完全一致：导入不另写第二套解析器。
+  assert.equal(doc.blocks.length, LH_DOC.parseMarkdown(text).length);
+  assert.equal(doc.blocks.length, 5);
+  assert.deepEqual(doc.blocks.map((b) => b.type), ['paragraph', 'paragraph', 'heading', 'list', 'list']);
+  assert.match(doc.project, /^\d{8}-\d{6}$/);
+  assert.equal(doc.meta.scenario, 'other');
+  assert.equal(doc.meta.tone, 'plain');
+  assert.equal(doc.meta.model, 'kimi');
+  // 没有 H1：只回落标题，不往正文里塞标题块。
+  assert.equal(doc.title, '第一章 导言');
+  assert.equal(LH_DOC.validateDoc(doc).ok, true);
+  // 纯函数：不碰仓库。
+  assert.equal(LH_L1.getDoc(), before);
+});
+
+test('importDoc：标题回落去掉 Markdown 标记；空文本与超限如实抛错', () => {
+  const listDoc = LH_L1.importDoc('- 第一行是列表\n- 第二行', { model: 'deepseek' });
+  assert.equal(listDoc.title, '第一行是列表', '标题应去掉列表标记');
+  assert.equal(listDoc.blocks[0].type, 'list');
+
+  const quoteDoc = LH_L1.importDoc('> 引用开头的一段\n\n正文。', {});
+  assert.equal(quoteDoc.title, '引用开头的一段');
+
+  assert.throws(() => LH_L1.importDoc('   \n\n  ', {}), /导入文本为空/);
+  assert.throws(() => LH_L1.importDoc('字'.repeat(LH_L1.MAX_IMPORT_CHARS + 1), {}), /导入文本过大/);
+});
+
+

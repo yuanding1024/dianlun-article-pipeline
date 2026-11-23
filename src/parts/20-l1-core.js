@@ -90,6 +90,8 @@ var LH_L1 = (function () {
 
   var LS_CFG = 'lunheng.l1.cfg';
   var LS_CONSENT = 'lunheng.l1.consent';
+  // 新手引导：键名由产品侧指定（下划线风格，不跟随上面几个的点号风格），别改成 lunheng.l1.guide。
+  var LS_GUIDE = 'lunheng_has_seen_guide';
   var LS_DOC = 'lunheng.v20.doc';
   var DOC_ROUTE = '/lunheng-doc';
   var AUTOSAVE_MS = 2000;
@@ -189,6 +191,19 @@ var LH_L1 = (function () {
     lsSet(LS_CONSENT, '1');
   }
 
+  /**
+   * 新手引导是否已经看过。
+   * 没有 localStorage（隐私模式 / 单测）时 lsGet 会退回模块内存：同一次会话里点过就算看过，
+   * 刷掉进程才重新弹——这比「没有 storage 就永远弹」更有分寸。
+   */
+  function hasSeenGuide() {
+    return lsGet(LS_GUIDE) === '1';
+  }
+
+  function markGuideSeen() {
+    lsSet(LS_GUIDE, '1');
+  }
+
   function validate(cfg) {
     if (!cfg || !scenarioByCode(cfg.scenario)) return '请选择写作场景';
     if (cfg.tone && !toneByCode(cfg.tone)) return '请选择语气';
@@ -276,6 +291,68 @@ var LH_L1 = (function () {
     return doc;
   }
 
+  // ── 阶段 7 追加：导入外部文本 ───────────────────────────────────────────────
+  // 导入与生成是两条不同来源，但**落点必须是同一个 Block 模型**，所以只做「清洗 + 猜标题 + 新 id」，
+  // 解析一律交给 LH_DOC.createDoc()（内部就是 assignIds(parseMarkdown(...))），不另写第二套解析。
+
+  var MAX_IMPORT_CHARS = 200000;
+
+  /** 统一换行：CRLF/CR → LF。导入与生成清洗共用同一口径。 */
+  function normalizeNewlines(s) {
+    return String(s == null ? '' : s).replace(/\r\n?/g, '\n');
+  }
+
+  /**
+   * 从第一个非空行猜一个「像标题」的短标题（去掉 Markdown 标记、截前 40 个码点）。
+   * 只用于**没有 H1** 的导入文本：给它一个历史列表里可读的名字，绝不回写正文块。
+   */
+  function deriveImportTitle(clean) {
+    var lines = normalizeNewlines(clean).split('\n');
+    var line = '';
+    for (var i = 0; i < lines.length; i++) {
+      if (lines[i].trim()) { line = lines[i].trim(); break; }
+    }
+    if (!line) return '';
+    var text = line
+      .replace(/^#{1,6}\s*/, '')
+      .replace(/^>\s*/, '')
+      .replace(/^(?:[-*+]|\d+\.)\s+/, '')
+      .replace(/\*\*/g, '')
+      .replace(/`/g, '')
+      .trim();
+    return Array.from(text).slice(0, 40).join('').trim();
+  }
+
+  /**
+   * 外部纯文本/Markdown → Block 文档（新秒级 projectId，未落盘）。
+   * 纯函数：不写 store、不发请求；UI 拿到 doc 后自己 setDoc。
+   * 空文本 / 超限 **throw**（与 makeDoc 的既有口径一致），由 UI 的 try/catch 展示。
+   */
+  function importDoc(text, meta) {
+    meta = meta || {};
+    var clean = normalizeNewlines(text).trim();
+    if (!clean) throw new Error('导入文本为空');
+    if (Array.from(clean).length > MAX_IMPORT_CHARS) {
+      throw new Error('导入文本过大（上限 ' + MAX_IMPORT_CHARS + ' 字）');
+    }
+    var doc = LH_DOC.createDoc(clean, {
+      project: '',
+      title: '',
+      scenario: 'other', // 导入文本不属于任何生成场景
+      tone: 'plain',
+      model: modelByCode(meta.model) ? meta.model : loadCfg().model,
+      requirements: '',
+      words: 0,
+      lang: 'zh',
+      updatedAt: Date.now(),
+    });
+    // 没有 H1 时用一个「像标题」的行当标题：只写 doc.title，不改写正文块（导入要保真）。
+    if (!doc.title) doc.title = deriveImportTitle(clean) || '导入文稿';
+    doc.project = makeProjectId();
+    doc.updatedAt = Date.now();
+    return doc;
+  }
+
   // ── 仓库（L1 写、L2 读；Phase 3 先落 localStorage，Phase 6 再落 doc.json）────
 
   function loadDoc() {
@@ -302,10 +379,41 @@ var LH_L1 = (function () {
   var saveState = { state: 'idle', error: null, at: 0 };
   var saveListeners = [];
 
-  function makeProjectId() {
-    var d = new Date();
+  // 阶段 7 起项目号精确到**秒**：分钟级时同一分钟内连开两稿会拿到同一个 id，
+  // 后一稿的 autosave 会直接盖掉前一稿的 run/<id>/doc.json。秒级 + 单调顺延才不至于丢稿。
+  var lastProjectId = '';
+
+  /** 本地时间戳 YYYYMMDD-HHmmss，两位补零。 */
+  function stamp(d) {
     function p(n) { return (n < 10 ? '0' : '') + n; }
-    return String(d.getFullYear()) + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes());
+    return String(d.getFullYear()) + p(d.getMonth() + 1) + p(d.getDate()) + '-' +
+      p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
+  }
+
+  /** 项目号反解为本地时间；非自家格式返回 Invalid Date（只在 makeProjectId 内部喂入自家 id）。 */
+  function parseStamp(id) {
+    var s = String(id == null ? '' : id);
+    if (!/^\d{8}-\d{6}$/.test(s)) return new Date(NaN);
+    return new Date(
+      Number(s.slice(0, 4)), Number(s.slice(4, 6)) - 1, Number(s.slice(6, 8)),
+      Number(s.slice(9, 11)), Number(s.slice(11, 13)), Number(s.slice(13, 15)),
+    );
+  }
+
+  /**
+   * 秒级时间戳项目号：YYYYMMDD-HHmmss。
+   * 同一秒内重复调用（或系统时钟回拨）时，在**上一个 id 的基础上 +1 秒**顺延——格式定长，
+   * 字符串比较即时间先后，所以 `id <= lastProjectId` 就能兜住两种撞车场景，绝不产生重复 id。
+   * 可选入参 `now` 仅为单测注入时间，生产调用不传。
+   */
+  function makeProjectId(now) {
+    var d = now instanceof Date ? now : new Date();
+    var id = stamp(d);
+    if (lastProjectId && id <= lastProjectId) {
+      id = stamp(new Date(parseStamp(lastProjectId).getTime() + 1000));
+    }
+    lastProjectId = id;
+    return id;
   }
 
   function docApi(path, options) {
@@ -411,6 +519,33 @@ var LH_L1 = (function () {
       flushAutosave();
     }, AUTOSAVE_MS);
     setSaveState('pending');
+  }
+
+  /**
+   * 手动保存（阶段 7 · Ctrl/Cmd+S）：立刻落盘，不等 2 秒防抖。
+   * 与在途 autosave 并发时不引入新锁——两边写的都是同一份 doc，以最后落盘为准即可。
+   * 一律 resolve：UI 只看 `{ok}` 分支，不该为了「保存失败」去处理未捕获拒绝。
+   */
+  function saveNow() {
+    cancelAutosave();
+    autosavePending = false;
+    if (!currentDoc) return Promise.resolve({ ok: false, reason: 'no-doc' });
+    if (!currentDoc.project) {
+      // 阶段 6 之前落下的老稿可能没有 projectId；没有 id 服务端无处可写，先补齐再落盘。
+      currentDoc.project = makeProjectId();
+      saveDoc(currentDoc);
+      emit();
+    }
+    var snapshot = currentDoc;
+    setSaveState('saving');
+    return saveDocRemote(snapshot).then(function () {
+      setSaveState('saved');
+      return { ok: true, id: snapshot.project, at: saveState.at };
+    }).catch(function (e) {
+      var msg = e && e.message ? e.message : String(e);
+      setSaveState('error', msg);
+      return { ok: false, reason: msg };
+    });
   }
 
   // 失去焦点 / 切后台时立刻落盘（浏览器环境；Node 单测没有 window）。
@@ -1031,9 +1166,11 @@ var LH_L1 = (function () {
     MIN_WORDS: MIN_WORDS,
     MAX_WORDS: MAX_WORDS,
     MAX_REQUIREMENTS: MAX_REQUIREMENTS,
+    MAX_IMPORT_CHARS: MAX_IMPORT_CHARS,
     PANEL_KEY: PANEL_KEY,
     LS_CFG: LS_CFG,
     LS_CONSENT: LS_CONSENT,
+    LS_GUIDE: LS_GUIDE,
     LS_DOC: LS_DOC,
     DOC_ROUTE: DOC_ROUTE,
     AUTOSAVE_MS: AUTOSAVE_MS,
@@ -1044,6 +1181,7 @@ var LH_L1 = (function () {
     saveDocRemote: saveDocRemote,
     scheduleAutosave: scheduleAutosave,
     flushAutosave: flushAutosave,
+    saveNow: saveNow,
     getSaveState: getSaveState,
     subscribeSave: subscribeSave,
     scenarioByCode: scenarioByCode,
@@ -1055,10 +1193,13 @@ var LH_L1 = (function () {
     saveCfg: saveCfg,
     hasConsent: hasConsent,
     grantConsent: grantConsent,
+    hasSeenGuide: hasSeenGuide,
+    markGuideSeen: markGuideSeen,
     validate: validate,
     buildDraftRequest: buildDraftRequest,
     sanitizeDraftMarkdown: sanitizeDraftMarkdown,
     makeDoc: makeDoc,
+    importDoc: importDoc,
     loadDoc: loadDoc,
     saveDoc: saveDoc,
     setDoc: setDoc,

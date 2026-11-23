@@ -11,15 +11,17 @@ lunheng/
 │  └─ parts/                会按文件名顺序注入 factory 的脚本片段
 │     ├─ 10-doc-model.js    文档模型：Markdown ↔ 块、字数、diff、编辑、大纲扁平化（阶段 1/4）
 │     ├─ 20-l1-core.js      L1 纯逻辑：场景、校验、清洗、Block 落地、仓库、SSE、改写状态机（阶段 3/4）
-│     ├─ 30-l1-console.js   L1 表单（main 中央面板；缺省紧凑形态兜底）
-│     └─ 40-doc-view.js     L2 预览台：大纲导航 + 悬停工具条 + 流式/diff（阶段 3/4）
+│     ├─ 30-l1-console.js   L1 表单（main 中央面板；新建/覆盖二选一弹窗）
+│     ├─ 40-doc-view.js     L2 预览台：大纲导航 + 悬停工具条 + 流式/diff + 导出下拉 + Ctrl+S
+│     └─ 50-export.js       多格式导出（Word .doc / PDF 打印 / Markdown / TXT，纯逻辑可单测）
 ├─ build/
 │  └─ build-client.mjs      拼接构建（零依赖，不压缩不转译）
 ├─ tests/
 │  ├─ doc-model.test.mjs    文档模型单测
 │  ├─ edit-route.test.mjs   模型桥单测（含 /draft；真起本地 http 服务 + 假 fetch）
-│  ├─ l1-core.test.mjs      L1 纯逻辑单测（含场景码表与宿主对齐）
-│  ├─ l1-ui-smoke.mjs       组件冒烟（假 React 真调用一次）
+│  ├─ l1-core.test.mjs      L1 纯逻辑单测（含场景码表与宿主对齐；秒级 projectId / saveNow）
+│  ├─ l1-ui-smoke.mjs       组件冒烟（假 React 真调用一次；导出菜单 / Ctrl+S / 新建覆盖弹窗）
+│  ├─ export.test.mjs       导出纯逻辑单测（文件名、TXT/Word/Markdown、打印、假 DOM 下载）
 │  ├─ bundle-smoke.mjs      产物冒烟（假宿主加载一次）
 │  └─ fixtures/             测试用真实形态 Markdown
 ├─ dev/
@@ -50,6 +52,7 @@ node tests/l1-core.test.mjs
 node tests/l1-ui-smoke.mjs
 node tests/l5-accept-undo.test.mjs
 node tests/doc-storage.test.mjs
+node tests/export.test.mjs
 node tests/bundle-smoke.mjs
 
 # ③ 本地演示模型桥（两个终端）
@@ -142,9 +145,26 @@ node build/build-client.mjs --check
 - 设计：[`docs/阶段6-本地存盘.md`](docs/阶段6-本地存盘.md)。
 - 新增 [`lib/storage.mjs`](lib/storage.mjs)：`/lunheng-doc` 的 save/list/read/delete，写 `run/<id>/doc.json`。
 - 安全：id 白名单 + `run-path-fence` 物理层 + 1 MB 体积 + 自定义头/同源；只写/删 doc.json。
-- 生成初稿分配 `projectId`（`YYYYMMDD-HHmm`）；`setDoc` 2 秒防抖 autosave，失焦 flush；localStorage 仅备份。
+- 生成初稿分配 `projectId`（阶段 7 起为秒级 `YYYYMMDD-HHmmss`）；`setDoc` 2 秒防抖 autosave，失焦 flush；localStorage 仅备份。
 - L1/L2 都有「切换工作台」；L2 大纲下方有「历史文稿」列表（加载/删除）。
 - 测试：`tests/doc-storage.test.mjs` 5 项；全量 **97 项**。
+
+## 4.11 阶段 7：多格式导出 / 新建-覆盖重构 / Ctrl+S（待验收）
+
+- 设计：[`docs/阶段7-多格式导出.md`](docs/阶段7-多格式导出.md)；接口契约：[`docs/阶段7-接口契约.md`](docs/阶段7-接口契约.md)。
+- 新增 [`src/parts/50-export.js`](src/parts/50-export.js)：`LH_EXPORT`，Word `.doc`（Office 命名空间 HTML + BOM）/ PDF（`window.print()` + `@media print`）/ Markdown（复用 `serializeDoc`）/ TXT。
+- L2 导出改为「导出 ▾」下拉四项；失败只出内联提示。
+- 废弃 `window.confirm` 的覆盖确认：自绘「新建文稿（保留旧稿）/ 覆盖当前稿 / 取消」弹窗；新建先 `flushAutosave` 再换新 `projectId`。
+- `makeProjectId` 秒级 + 同秒顺延；新增 `LH_L1.saveNow()`（Ctrl/Cmd+S 立即落盘 + 头部保存态徽标）。
+- 大纲/历史/正文三块细滚动条 + `scrollbar-gutter` / `overscroll-behavior` 打磨。
+- 测试：`tests/export.test.mjs` 24 项，L2/L1 冒烟各新增若干；全量 **132 项**。
+
+## 4.12 阶段 7 追加：导入外部文本
+
+- 设计：[`docs/阶段7-多格式导出.md`](docs/阶段7-多格式导出.md) §4。
+- L1「导入文本」→ 自绘弹窗：粘贴 → `LH_DOC.parseMarkdown` 实时预览块数 → `LH_L1.importDoc()`。
+- `importDoc` 走 `LH_DOC.createDoc()`，分配秒级 `projectId`，`meta.scenario='other'`；无 H1 时只回落 `doc.title`。
+- 导入后 `setDoc` + `flushAutosave()` 立即落盘，然后直接切 L2 手术台（旧稿留在历史文稿）。
 
 ## 5. 下一步（下一阶段前可做）
 

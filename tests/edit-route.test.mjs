@@ -18,6 +18,8 @@ import {
   resolveProvider,
   buildMessages,
   buildDraftMessages,
+  draftWordBudget,
+  DRAFT_WORD_CAP_SLACK,
   echoDraft,
   echoTransform,
   parseSseDataLine,
@@ -434,6 +436,51 @@ test('提示词：语气与长详细要求完整拼入，超长被拦下', () =>
   assert.equal(badTone.ok, false);
   const badEditModel = validateEditPayload({ blockId: 'b1-2', op: 'expand', text: '原文', model: 'nope' });
   assert.equal(badEditModel.ok, false);
+});
+
+test('字数严苛要求：硬上限写进 prompt，结构按总字数反推（600 字不再被结构逼到 1350 字）', () => {
+  assert.equal(DRAFT_WORD_CAP_SLACK, 100);
+
+  const small = buildDraftMessages({ scenario: 'course', topic: '题目', words: 600, requirements: '', tone: 'plain' });
+  const u = small[1].content;
+  assert.match(u, /【字数严苛要求】/);
+  assert.match(u, /控制在 600 字左右/);
+  assert.match(u, /绝对不能超过 700 字/);
+  assert.match(u, /内容必须精炼，不要啰嗦/);
+  // 结构必须跟着预算缩。旧版写死「3–5 节 × 每节 3–6 段 × 每段 150–300 字」，
+  // 三乘下限 1350 字——那才是 600 字目标写成 900+ 的根因，不是模型「不听话」。
+  assert.match(u, /2 个二级章节/);
+  assert.doesNotMatch(u, /3–5 个二级章节/);
+  assert.doesNotMatch(u, /每段 150–300 字/);
+  // 字数纪律也要进 system：指令越靠前越有分量。
+  assert.match(small[0].content, /篇幅必须服从目标字数与硬上限/);
+
+  const thesis = buildDraftMessages({ scenario: 'thesis', topic: '题目', words: 12000, requirements: '', tone: 'plain' });
+  assert.match(thesis[1].content, /绝对不能超过 12100 字/);
+  assert.match(thesis[1].content, /5 个二级章节/);
+
+  // 上限必须夹在宿主允许的最大值内，不能出现「上限 20100 > 允许 20000」的自相矛盾。
+  const max = buildDraftMessages({ scenario: 'thesis', topic: '题目', words: 20000, requirements: '', tone: 'plain' });
+  assert.match(max[1].content, /绝对不能超过 20000 字/);
+
+  // 预算函数自洽：段数 × 每段字数带要能容纳目标，否则结构本身又在逼超写。
+  const b = draftWordBudget(600);
+  assert.equal(b.cap, 700);
+  assert.equal(b.sections, 2);
+  assert.ok(b.parasTotal * b.paraLo <= b.target, '段落下限总量不该高于目标');
+  assert.ok(b.parasTotal * b.paraHi >= b.target, '段落上限总量应能容纳目标');
+  assert.ok(draftWordBudget(3000).sections >= 3, '长文仍要有足够章节');
+  assert.equal(draftWordBudget(undefined).target, 300, '缺字数时回落最小合法值，不生成 undefined 字');
+
+  // 全区间扫描：任何合法字数下，「每段都写到最满 × 段数」都不该越过硬上限，
+  // 否则结构本身就还留着一条超写的路（这正是 600→900 的根因）。
+  for (const w of [300, 600, 800, 1200, 1500, 3000, 4000, 6000, 8000, 12000, 20000]) {
+    const bud = draftWordBudget(w);
+    assert.ok(bud.parasTotal * bud.paraHi <= bud.cap, `${w} 字：结构上限 ${bud.parasTotal * bud.paraHi} 超过了硬上限 ${bud.cap}`);
+    assert.ok(bud.parasTotal * bud.paraLo <= bud.target, `${w} 字：结构下限 ${bud.parasTotal * bud.paraLo} 已经高于目标 ${bud.target}`);
+    assert.ok(bud.paraHi >= bud.paraLo, `${w} 字：段落字数带倒挂了`);
+    assert.ok(bud.cap <= 20000, `${w} 字：硬上限越过宿主允许的最大值`);
+  }
 });
 
 test('凭据：文件优先 / 缺失 / 坏 JSON / 环境变量兜底 / 嵌套双 provider', () => {

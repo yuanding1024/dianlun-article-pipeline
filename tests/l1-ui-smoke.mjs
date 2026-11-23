@@ -35,11 +35,13 @@ const docSrc = readFileSync(new URL('../src/parts/10-doc-model.js', import.meta.
 const l1Src = readFileSync(new URL('../src/parts/20-l1-core.js', import.meta.url), 'utf8');
 const consoleSrc = readFileSync(new URL('../src/parts/30-l1-console.js', import.meta.url), 'utf8');
 const viewSrc = readFileSync(new URL('../src/parts/40-doc-view.js', import.meta.url), 'utf8');
+// 阶段 7：导出模块也是原样拼进 factory 的片段，冒烟测试按构建顺序排在最后。
+const exportSrc = readFileSync(new URL('../src/parts/50-export.js', import.meta.url), 'utf8');
 
 const api = new Function(
   '__reactStub',
-  prelude + '\n' + docSrc + '\n' + l1Src + '\n' + consoleSrc + '\n' + viewSrc +
-    '\nreturn { LH_DOC: LH_DOC, LH_L1: LH_L1, LHConsole: LHConsole, LHMainView: LHMainView, LHLanding: LHLanding, LHDocView: LHDocView, LHBlock: LHBlock, LHHistoryItem: LHHistoryItem, historyMetaText: historyMetaText, lhToolsVisible: lhToolsVisible, outlineForNav: outlineForNav, Panel: Panel };',
+  prelude + '\n' + docSrc + '\n' + l1Src + '\n' + consoleSrc + '\n' + viewSrc + '\n' + exportSrc +
+    '\nreturn { LH_DOC: LH_DOC, LH_L1: LH_L1, LH_EXPORT: LH_EXPORT, LHConsole: LHConsole, LHMainView: LHMainView, LHLanding: LHLanding, LHDocView: LHDocView, LHBlock: LHBlock, LHHistoryItem: LHHistoryItem, historyMetaText: historyMetaText, lhToolsVisible: lhToolsVisible, lhIsSaveShortcut: lhIsSaveShortcut, outlineForNav: outlineForNav, wordOverState: wordOverState, Panel: Panel };',
 )(reactStub);
 
 /** 递归展开函数组件（假 React 不会替我们渲染），只用于断言与取文本。 */
@@ -153,6 +155,31 @@ function makeStatefulConsoleRenderer(props) {
   };
 }
 
+/** 同一套最小 state 运行时，用于测 L2 预览台的导出菜单与 Ctrl+S 提示。 */
+function makeStatefulDocViewRenderer(doc, props) {
+  const store = [];
+  return function render() {
+    let idx = 0;
+    const original = reactStub.useState;
+    reactStub.useState = function (init) {
+      const i = idx++;
+      if (!(i in store)) store[i] = typeof init === 'function' ? init() : init;
+      return [store[i], function (value) {
+        store[i] = typeof value === 'function' ? value(store[i]) : value;
+      }];
+    };
+    try {
+      return api.LHDocView(Object.assign({ doc }, props || {}));
+    } finally {
+      reactStub.useState = original;
+    }
+  };
+}
+
+function findButton(tree, text) {
+  return findNodes(tree, (n) => n.type === 'button' && textOf(n) === text)[0];
+}
+
 test('L1 控制台：首次渲染包含场景 / 语气 / 模型 / 长要求 / 设置入口', () => {
   const tree = api.LHConsole({});
   assert.equal(tree.type, 'div');
@@ -175,6 +202,36 @@ test('L1 控制台：首次渲染包含场景 / 语气 / 模型 / 长要求 / �
   const area = findNodes(tree, (n) => n.type === 'textarea' && n.props['aria-label'] === '详细要求')[0];
   assert.ok(area, '详细要求应是多行 textarea');
   assert.equal(area.props.maxLength, 5000);
+});
+
+test('新手引导：首次打开弹三步卡片，点「开始使用」后写 localStorage 不再弹', () => {
+  assert.equal(api.LH_L1.hasSeenGuide(), false, '新装/新会话应先弹引导');
+  const render = makeStatefulConsoleRenderer({ mode: 'main' });
+  let tree = render();
+  const overlay = findNodes(tree, (n) => n.props && n.props['data-lh-guide'])[0];
+  assert.ok(overlay, '首次打开应弹出引导遮罩');
+  assert.equal(overlay.props['aria-modal'], 'true');
+  assert.equal(overlay.props.style.position, 'fixed', '必须是居中遮罩（fixed inset），不是内联块');
+  assert.equal(overlay.props.style.zIndex, 9999, '遮罩要盖住整个表单');
+
+  const steps = findNodes(overlay, (n) => n.props && n.props['data-lh-guide-step']);
+  assert.equal(steps.length, 3, '只讲三步，不做说明书');
+  const words = texts(overlay).join('|');
+  assert.match(words, /欢迎使用论衡/);
+  assert.match(words, /快速开局/);
+  assert.match(words, /段落手术/);
+  assert.match(words, /安全与导出/);
+  assert.match(words, /导入文本/, '第一步应提到粘贴外部草稿');
+  assert.match(words, /精简/, '第二步应提到工具条');
+  assert.match(words, /导出/, '第三步应提到导出');
+
+  const start = findNodes(overlay, (n) => n.props && n.props['data-lh-guide-start'])[0];
+  assert.equal(textOf(start), '开始使用');
+  start.props.onClick();
+  assert.equal(api.LH_L1.hasSeenGuide(), true, '点「开始使用」后必须记 localStorage（lunheng_has_seen_guide）');
+
+  tree = render();
+  assert.equal(findNodes(tree, (n) => n.props && n.props['data-lh-guide']).length, 0, '下次打开不再弹');
 });
 
 test('L1 设置弹窗：⚙️ 设置打开两个 Key 输入框，只读状态不回显 Key', async () => {
@@ -284,7 +341,7 @@ test('L2 预览：有文档时渲染标题、280px 大纲、正文块与分块�
   assert.match(words, /分块预览/);
   assert.match(words, /一、引言/);
   assert.match(words, /第一段/);
-  assert.match(words, /导出 Markdown/);
+  assert.match(words, /导出 ▾/);
   assert.match(words, /切换工作台/);
   assert.match(words, /历史文稿/);
 
@@ -327,6 +384,37 @@ test('L2 预览：有文档时渲染标题、280px 大纲、正文块与分块�
 
   const scrollers = findNodes(tree, (n) => n.props && typeof n.props.onScroll === 'function');
   assert.ok(scrollers.length >= 1, '正文滚动容器必须挂 onScroll 做高亮');
+});
+
+test('L2 头部字数：超目标 15% 标红并提示【精简】，边界与无目标不误报', () => {
+  // 纯函数口径：整数交叉相乘判阈值，刚好 +15% 不算超。
+  assert.equal(api.wordOverState({ meta: { words: 600 } }, { cjk: 690 }).over, false, '恰好 +15% 不告警');
+  assert.equal(api.wordOverState({ meta: { words: 600 } }, { cjk: 691 }).over, true, '过线 1 字就告警');
+  assert.equal(api.wordOverState({ meta: { words: 600 } }, { cjk: 400 }).over, false, '欠写不告警');
+  assert.equal(api.wordOverState({ meta: { words: 0 } }, { cjk: 9999 }).over, false, '导入稿无目标字数不告警');
+  assert.equal(api.wordOverState(null, { cjk: 100 }).target, 0);
+
+  // 真渲染：300 目标 + 402 字 → 红字徽标 + 一条「去【精简】」提示。
+  const overDoc = api.LH_L1.makeDoc('# 标题\n\n' + '字'.repeat(400), { topic: '题目', scenario: 'course', words: 300 });
+  const overTree = api.LHDocView({ doc: overDoc });
+  const overBadge = findNodes(overTree, (n) => n.props && n.props['data-lh-words'])[0];
+  assert.ok(overBadge, '头部应有字数徽标');
+  assert.equal(overBadge.props['data-lh-words-over'], '1');
+  assert.match(String(overBadge.props.style.color), /state-error/, '超字数必须用错误色（红）');
+  assert.match(String(overBadge.props.style.color), /#c53030/, '兜底色也要是红的');
+  assert.match(textOf(overBadge), /402 \/ 300 字/, '徽标要同时给出当前/目标，否则 15% 无从判断');
+  const hint = findNodes(overTree, (n) => n.props && n.props['data-lh-words-hint'])[0];
+  assert.ok(hint, '超字数要给一条可操作提示');
+  assert.match(textOf(hint), /精简/);
+  assert.match(textOf(hint), /34%/, '超目标的比例要写出来（402 / 300 = +34%）');
+
+  // 未超：同一个徽标回落普通样式，也不出现提示条。
+  const okDoc = api.LH_L1.makeDoc('# 标题\n\n' + '字'.repeat(100), { topic: '题目', scenario: 'course', words: 300 });
+  const okTree = api.LHDocView({ doc: okDoc });
+  const okBadge = findNodes(okTree, (n) => n.props && n.props['data-lh-words'])[0];
+  assert.equal(okBadge.props['data-lh-words-over'], '0');
+  assert.doesNotMatch(String(okBadge.props.style.color), /state-error/);
+  assert.equal(findNodes(okTree, (n) => n.props && n.props['data-lh-words-hint']).length, 0);
 });
 
 test('L2 悬停工具条：每块都有【扩写/精简/学术化/重写】按钮且键盘可达', () => {
@@ -595,6 +683,312 @@ test('L1 形态：生成中卸载会 abort 上游（不会在卸载后 setDoc �
     // 模拟组件卸载：执行两个 useEffect 的 cleanup。
     for (const cleanup of effectCleanups.splice(0)) { try { cleanup(); } catch { /* noop */ } }
     assert.equal(aborted, true, '卸载时必须 abort 在途生成');
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const cleanup of effectCleanups.splice(0)) { try { cleanup(); } catch { /* noop */ } }
+    api.LH_L1.clearDoc();
+    api.LH_L1.saveCfg(api.LH_L1.defaults());
+  }
+});
+
+// ── 阶段 7：导出下拉 / Ctrl+S / 新建-覆盖弹窗 ────────────────────────────────
+
+test('L2 导出下拉：四种格式常驻 DOM、可开合、Esc 收起', () => {
+  const doc = api.LH_L1.makeDoc('# 导出测试\n\n正文。', { topic: '题目' });
+  const render = makeStatefulDocViewRenderer(doc);
+  let tree = render();
+
+  const trigger = findNodes(tree, (n) => n.type === 'button' && n.props['aria-haspopup'] === 'menu')[0];
+  assert.ok(trigger, '顶部应有「导出」下拉触发按钮');
+  assert.equal(trigger.props['aria-expanded'], 'false', '默认收起');
+
+  const menu = findNodes(tree, (n) => n.props && n.props.role === 'menu')[0];
+  assert.ok(menu, '应有 role=menu 的菜单容器');
+  assert.equal(menu.props.style.visibility, 'hidden', '收起时保留 DOM 但不可见');
+
+  const items = findNodes(tree, (n) => n.type === 'button' && n.props.role === 'menuitem');
+  assert.deepEqual(items.map((n) => n.props['data-export']), ['doc', 'pdf', 'md', 'txt']);
+  assert.deepEqual(items.map((n) => textOf(n)), ['Word (.doc)', 'PDF (.pdf)', 'Markdown (.md)', 'TXT (.txt)']);
+  for (const item of items) assert.equal(typeof item.props.onClick, 'function');
+
+  // 展开
+  trigger.props.onClick();
+  tree = render();
+  const openTrigger = findNodes(tree, (n) => n.type === 'button' && n.props['aria-haspopup'] === 'menu')[0];
+  assert.equal(openTrigger.props['aria-expanded'], 'true');
+  const openMenu = findNodes(tree, (n) => n.props && n.props.role === 'menu')[0];
+  assert.equal(openMenu.props.style.visibility, 'visible');
+
+  // Esc 收起
+  const root = findNodes(tree, (n) => n.props && typeof n.props.onKeyDown === 'function')[0];
+  root.props.onKeyDown({ key: 'Escape', preventDefault() {} });
+  tree = render();
+  const closedTrigger = findNodes(tree, (n) => n.type === 'button' && n.props['aria-haspopup'] === 'menu')[0];
+  assert.equal(closedTrigger.props['aria-expanded'], 'false', 'Esc 应收起菜单');
+});
+
+test('L2 导出：四种格式分派到 exportDoc，成功/失败都走内联提示', () => {
+  const doc = api.LH_L1.makeDoc('# 导出测试\n\n正文。', { topic: '题目' });
+  const calls = [];
+  const original = api.LH_EXPORT.exportDoc;
+  const render = makeStatefulDocViewRenderer(doc);
+  api.LH_EXPORT.exportDoc = function (d, code) {
+    calls.push({ doc: d, code });
+    if (code === 'pdf') return { ok: true, format: 'pdf', printed: true };
+    return { ok: true, format: code, filename: '导出测试.' + code };
+  };
+  try {
+    let tree = render();
+    const open = () => {
+      findNodes(tree, (n) => n.type === 'button' && n.props['aria-haspopup'] === 'menu')[0].props.onClick();
+      tree = render();
+    };
+    const click = (code) => {
+      findNodes(tree, (n) => n.props && n.props['data-export'] === code)[0].props.onClick();
+      tree = render();
+    };
+
+    open(); click('doc');
+    assert.deepEqual(calls.map((c) => c.code), ['doc']);
+    assert.equal(calls[0].doc, doc, '必须把当前 doc 交给导出模块');
+    let hint = findNodes(tree, (n) => n.props && n.props['data-lh-export-hint'])[0];
+    assert.ok(hint, '成功后应出现导出提示');
+    assert.match(textOf(hint), /已导出 导出测试\.doc/);
+    // 导出后菜单自动收起
+    assert.equal(findNodes(tree, (n) => n.type === 'button' && n.props['aria-haspopup'] === 'menu')[0].props['aria-expanded'], 'false');
+
+    open(); click('md');
+    open(); click('txt');
+    assert.deepEqual(calls.map((c) => c.code), ['doc', 'md', 'txt']);
+
+    open(); click('pdf');
+    hint = findNodes(tree, (n) => n.props && n.props['data-lh-export-hint'])[0];
+    assert.match(textOf(hint), /另存为 PDF/, 'PDF 要提示走打印对话框另存');
+
+    api.LH_EXPORT.exportDoc = function () { return { ok: false, reason: 'no-dom' }; };
+    open(); click('doc');
+    hint = findNodes(tree, (n) => n.props && n.props['data-lh-export-hint'])[0];
+    assert.match(textOf(hint), /导出失败：no-dom/);
+  } finally {
+    api.LH_EXPORT.exportDoc = original;
+  }
+});
+
+test('L2 Ctrl+S：root 与全局 window 两路都能立刻手动保存并给提示', async () => {
+  api.LH_L1.clearDoc();
+  const id = api.LH_L1.makeProjectId();
+  const doc = api.LH_L1.makeDoc('# 手存稿\n\n正文。', { topic: '题目' });
+  doc.project = id;
+  api.LH_L1.setDoc(doc, { autosave: false });
+
+  // 快捷键真值表：Ctrl/S 与 Cmd/S 命中；Shift/Alt 组合、单按 s、Ctrl+Z 都不算。
+  assert.equal(api.lhIsSaveShortcut({ ctrlKey: true, key: 's' }), true);
+  assert.equal(api.lhIsSaveShortcut({ metaKey: true, key: 'S' }), true);
+  assert.equal(api.lhIsSaveShortcut({ ctrlKey: true, key: 's', shiftKey: true }), false);
+  assert.equal(api.lhIsSaveShortcut({ ctrlKey: true, key: 's', altKey: true }), false);
+  assert.equal(api.lhIsSaveShortcut({ key: 's' }), false);
+  assert.equal(api.lhIsSaveShortcut({ ctrlKey: true, key: 'z' }), false);
+  assert.equal(api.lhIsSaveShortcut(null), false);
+
+  const saved = [];
+  const originalFetch = globalThis.fetch;
+  const originalWindow = globalThis.window;
+  const winListeners = {};
+  try {
+    globalThis.window = {
+      addEventListener(type, fn) { winListeners[type] = fn; },
+      removeEventListener(type) { delete winListeners[type]; },
+    };
+    globalThis.fetch = async (url, init) => {
+      saved.push({ url, init });
+      return new Response(JSON.stringify({ ok: true, id }), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+    effectCleanups.length = 0;
+    const render = makeStatefulDocViewRenderer(doc);
+    let tree = render();
+    // 渲染时既有挂载逻辑会拉一次历史列表，saved 里会混进 /lunheng-doc/list；
+    // 只按保存路由计数，否则「1 次保存」会被列表请求污染成 2 条而等不到。
+    const saveCount = () => saved.filter((s) => s.url === '/lunheng-doc/save').length;
+
+    const root = findNodes(tree, (n) => n.props && typeof n.props.onKeyDown === 'function')[0];
+    assert.ok(root, '面板根节点应挂 keydown');
+    let prevented = 0;
+    root.props.onKeyDown({ ctrlKey: true, key: 's', preventDefault() { prevented += 1; } });
+    assert.equal(prevented, 1, 'Ctrl+S 必须 preventDefault（否则会弹浏览器的另存为）');
+    await waitFor(() => saveCount() === 1, 'root Ctrl+S 落盘');
+    assert.equal(saved.filter((s) => s.url === '/lunheng-doc/save')[0].url, '/lunheng-doc/save');
+    // fetch 的 push 早于 saveNow 的 then，先等状态落定再断言。
+    await waitFor(() => api.LH_L1.getSaveState().state === 'saved', 'saved 状态');
+
+    await new Promise((r) => setTimeout(r, 0));
+    tree = render();
+    const hint = findNodes(tree, (n) => n.props && n.props['data-lh-save-hint'])[0];
+    assert.ok(hint, '保存后应出现提示');
+    assert.match(textOf(hint), /已保存/);
+    const badge = findNodes(tree, (n) => n.props && n.props['data-lh-save-state'])[0];
+    assert.ok(badge, '头部应有保存状态徽标');
+    assert.equal(badge.props['data-lh-save-state'], 'saved');
+
+    // 全局 window 监听：焦点不在面板里也能保存。
+    assert.equal(typeof winListeners.keydown, 'function', '挂载时应注册 window keydown');
+    let prevented2 = 0;
+    winListeners.keydown({ ctrlKey: true, key: 's', preventDefault() { prevented2 += 1; } });
+    assert.equal(prevented2, 1);
+    await waitFor(() => saveCount() === 2, 'window Ctrl+S 落盘');
+
+    // 卸载清理：监听必须摘掉，否则关掉面板后 Ctrl+S 仍然被吞。
+    for (const cleanup of effectCleanups.splice(0)) { try { cleanup(); } catch { /* noop */ } }
+    assert.equal(winListeners.keydown, undefined, '卸载时应移除 window 监听');
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalWindow === undefined) delete globalThis.window;
+    else globalThis.window = originalWindow;
+    api.LH_L1.clearDoc();
+    api.LH_L1.saveCfg(api.LH_L1.defaults());
+  }
+});
+
+test('L1 新建/覆盖：不再弹原生 confirm，二选一弹窗决定是否复用 projectId', async () => {
+  api.LH_L1.clearDoc();
+  api.LH_L1.grantConsent();
+  api.LH_L1.saveCfg({ scenario: 'course', topic: '题目', words: 3000, requirements: '' });
+
+  const oldId = api.LH_L1.makeProjectId();
+  const oldDoc = api.LH_L1.makeDoc('# 旧稿\n\n旧正文。', { topic: '题目' });
+  oldDoc.project = oldId;
+  api.LH_L1.setDoc(oldDoc, { autosave: false });
+
+  const originalFetch = globalThis.fetch;
+  const originalWindow = globalThis.window;
+  let confirmed = 0;
+  const saveCalls = [];
+  const draftCalls = [];
+  try {
+    globalThis.window = {
+      confirm() { confirmed += 1; return true; },
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    globalThis.fetch = async (url, init) => {
+      if (String(url).indexOf('/lunheng-doc/save') >= 0) {
+        saveCalls.push({ url, init });
+        return new Response(JSON.stringify({ ok: true, id: 'x' }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      draftCalls.push({ url, init });
+      return sseResponse([
+        'event: start\ndata: {"kind":"draft"}\n\n',
+        'event: done\ndata: ' + JSON.stringify({ kind: 'draft', text: '# 新稿\n\n新正文。' }) + '\n\n',
+      ]);
+    };
+    effectCleanups.length = 0;
+    const render = makeStatefulConsoleRenderer({ mode: 'main' });
+    let tree = render();
+
+    // 有稿时点「生成初稿」→ 自绘弹窗，而不是 window.confirm。
+    findButton(tree, '生成初稿').props.onClick();
+    tree = render();
+    const dialog = findNodes(tree, (n) => n.props && n.props.role === 'dialog')[0];
+    assert.ok(dialog, '应出现自绘弹窗');
+    assert.equal(dialog.props['aria-modal'], 'true');
+    const words = texts(tree).join('|');
+    assert.match(words, /已有初稿《旧稿》/);
+    assert.match(words, /新建文稿（保留旧稿）/);
+    assert.match(words, /覆盖当前稿/);
+    assert.match(words, /取消/);
+    assert.equal(confirmed, 0, '绝不能再弹原生 confirm');
+    assert.equal(draftCalls.length, 0, '选之前不应发起生成');
+
+    // 覆盖：沿用当前 projectId。
+    findButton(tree, '覆盖当前稿').props.onClick();
+    await waitFor(() => api.LH_L1.getDoc() && api.LH_L1.getDoc().title === '新稿', '覆盖式生成完成');
+    assert.equal(draftCalls.length, 1);
+    assert.equal(api.LH_L1.getDoc().project, oldId, '覆盖必须写回同一个 run/<id>/doc.json');
+
+    // 新建：新 projectId，旧稿靠 flushAutosave 留在历史里。
+    tree = render();
+    findButton(tree, '生成初稿').props.onClick();
+    tree = render();
+    assert.ok(findNodes(tree, (n) => n.props && n.props.role === 'dialog')[0], '再次出现弹窗');
+    findButton(tree, '新建文稿（保留旧稿）').props.onClick();
+    await waitFor(() => api.LH_L1.getDoc() && api.LH_L1.getDoc().project !== oldId, '新建式生成完成');
+    const newId = api.LH_L1.getDoc().project;
+    assert.match(newId, /^\d{8}-\d{6}$/, '新稿必须用秒级 projectId');
+    assert.notEqual(newId, oldId, '新建不得覆盖旧稿');
+    assert.ok(saveCalls.length >= 1, '新建前应先落盘旧稿（flushAutosave）');
+    assert.equal(saveCalls[0].url, '/lunheng-doc/save');
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalWindow === undefined) delete globalThis.window;
+    else globalThis.window = originalWindow;
+    for (const cleanup of effectCleanups.splice(0)) { try { cleanup(); } catch { /* noop */ } }
+    api.LH_L1.clearDoc();
+    api.LH_L1.saveCfg(api.LH_L1.defaults());
+  }
+});
+
+test('源码纪律：客户端不再用原生 confirm 做「重新生成覆盖」确认', () => {
+  assert.ok(!/window\.confirm/.test(consoleSrc), '30-l1-console.js 不应再出现 window.confirm');
+  assert.ok(!/重新生成会覆盖/.test(consoleSrc), '旧的覆盖文案应被删除');
+  assert.ok(!/window\.alert/.test(viewSrc), '40-doc-view.js 的导出失败必须走内联提示，不用 alert');
+});
+
+test('L1 导入外部文本：粘贴即解析为 Block、立即落盘并直接进手术台', async () => {
+  api.LH_L1.clearDoc();
+  api.LH_L1.grantConsent();
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  let generated = 0;
+  try {
+    globalThis.fetch = async (url) => {
+      calls.push(String(url));
+      return new Response(JSON.stringify({ ok: true, id: 'x' }), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+    effectCleanups.length = 0;
+    const render = makeStatefulConsoleRenderer({ mode: 'main', onGenerated() { generated += 1; } });
+    let tree = render();
+
+    const openBtn = findButton(tree, '导入文本');
+    assert.ok(openBtn, 'L1 应有「导入文本」入口');
+    assert.equal(typeof openBtn.props.onClick, 'function');
+    openBtn.props.onClick();
+    tree = render();
+
+    const dialog = findNodes(tree, (n) => n.props && n.props.role === 'dialog' && n.props['aria-label'] === '导入外部文本')[0];
+    assert.ok(dialog, '应打开自绘导入弹窗');
+    assert.equal(dialog.props['aria-modal'], 'true');
+
+    const area = findNodes(tree, (n) => n.type === 'textarea' && n.props['aria-label'] === '待导入文本')[0];
+    assert.ok(area, '应有粘贴区');
+    assert.equal(area.props.maxLength, api.LH_L1.MAX_IMPORT_CHARS, '粘贴区上限与核心常量一致');
+
+    // 空输入时不允许导入。
+    assert.equal(findButton(tree, '导入并打开').props.disabled, true);
+
+    // 输入：两段正文 + 一个二级标题 → 3 块。
+    area.props.onChange({ target: { value: '外部第一段。\n\n## 外部小节\n\n外部第二段。' } });
+    tree = render();
+    assert.match(texts(tree).join(''), /将解析为\s*3\s*个块/, '应实时预览解析出的块数');
+    assert.equal(findButton(tree, '导入并打开').props.disabled, false);
+
+    findButton(tree, '导入并打开').props.onClick();
+    await waitFor(() => generated === 1, '导入后跳转 L2');
+    const doc = api.LH_L1.getDoc();
+    assert.ok(doc, '导入必须落成 Block 文档');
+    assert.match(doc.project, /^\d{8}-\d{6}$/, '导入也要秒级 projectId');
+    assert.equal(doc.blocks.length, 3);
+    assert.equal(doc.meta.scenario, 'other');
+    assert.equal(doc.title, '外部第一段。', '没有 H1 时用首行当标题');
+    assert.ok(calls.indexOf('/lunheng-doc/save') >= 0, '导入是显式动作，必须立即落盘（不等 2 s 防抖）');
+    await waitFor(() => api.LH_L1.getSaveState().state === 'saved', '导入落盘完成');
+
+    // 取消：关掉弹窗、不产生文稿。
+    tree = render();
+    findButton(tree, '导入文本').props.onClick();
+    tree = render();
+    assert.ok(findNodes(tree, (n) => n.props && n.props['aria-label'] === '导入外部文本')[0], '再次打开弹窗');
+    findButton(tree, '取消').props.onClick();
+    tree = render();
+    assert.equal(findNodes(tree, (n) => n.props && n.props['aria-label'] === '导入外部文本').length, 0, '取消应关闭弹窗');
   } finally {
     globalThis.fetch = originalFetch;
     for (const cleanup of effectCleanups.splice(0)) { try { cleanup(); } catch { /* noop */ } }

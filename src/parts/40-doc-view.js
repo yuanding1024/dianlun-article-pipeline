@@ -88,7 +88,66 @@ var DS = {
     border: '0.5px solid ' + T('--dsw-alias-border-l2', '#d0d5dd'),
     color: T('--dsw-alias-label-secondary', '#4a5568'),
   },
+  // 字数超目标 15%：同一个徽标的红色态。只换边框/字色，不改尺寸——避免头部因告警而跳动。
+  badgeOver: {
+    fontSize: '11px',
+    padding: '1px 8px',
+    borderRadius: '999px',
+    border: '0.5px solid ' + T('--dsw-alias-state-error-primary', '#c53030'),
+    color: T('--dsw-alias-state-error-primary', '#c53030'),
+    fontWeight: 600,
+  },
+  wordsHint: {
+    fontSize: '11px',
+    color: T('--dsw-alias-state-error-primary', '#c53030'),
+    whiteSpace: 'nowrap',
+  },
   actions: { display: 'flex', gap: '6px', flexWrap: 'wrap', flex: '0 0 auto' },
+  // 阶段 7：导出入是「按钮 + 浮层」；浮层常驻 DOM，收起时只藏不可点，
+  // 与工具条同一口径（隐藏但仍能 Tab 到的按钮比「销毁再建」更伤键盘）。
+  exportWrap: { position: 'relative', display: 'inline-flex' },
+  exportList: {
+    position: 'absolute',
+    top: '100%',
+    right: 0,
+    zIndex: 20,
+    minWidth: '140px',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '2px',
+    padding: '4px',
+    borderRadius: '8px',
+    border: '0.5px solid ' + T('--dsw-alias-border-l2', '#d0d5dd'),
+    background: T('--dsw-alias-bg-layer-1', '#ffffff'),
+    boxShadow: '0 4px 16px color-mix(in srgb, ' + T('--dsw-alias-label-primary', '#1a202c') + ' 18%, transparent)',
+    // 展开态显式写 visible：DS.exportListHidden 只在收起时覆盖这三个属性。
+    opacity: 1,
+    visibility: 'visible',
+    pointerEvents: 'auto',
+  },
+  exportItem: {
+    textAlign: 'left',
+    border: 'none',
+    background: 'transparent',
+    color: T('--dsw-alias-label-primary', '#1a202c'),
+    borderRadius: '5px',
+    padding: '5px 8px',
+    fontSize: '12px',
+    lineHeight: 1.4,
+    cursor: 'pointer',
+    whiteSpace: 'nowrap',
+  },
+  saveBadge: {
+    fontSize: '11px',
+    padding: '1px 8px',
+    borderRadius: '999px',
+    border: '0.5px solid ' + T('--dsw-alias-border-l2', '#d0d5dd'),
+    color: T('--dsw-alias-label-secondary', '#4a5568'),
+    whiteSpace: 'nowrap',
+  },
+  saveHint: { fontSize: '11px', lineHeight: 1.5, color: T('--dsw-alias-label-secondary', '#718096') },
+  saveHintErr: { fontSize: '11px', lineHeight: 1.5, color: T('--dsw-alias-state-error-primary', '#c53030') },
+  exportHint: { fontSize: '11px', lineHeight: 1.5, color: T('--dsw-alias-label-secondary', '#718096') },
   btn: {
     border: '0.5px solid ' + T('--dsw-alias-border-l2', '#cbd5e0'),
     background: T('--dsw-alias-bg-layer-2', '#f7fafc'),
@@ -199,7 +258,8 @@ var DS = {
   },
   historyBox: {
     flex: '0 0 auto',
-    maxHeight: '42%',
+    // 阶段 7：42% → 46%，多露出一行历史，滚轮不必总在窄缝里找目标。
+    maxHeight: '46%',
     overflow: 'auto',
     borderTop: '0.5px solid ' + T('--dsw-alias-border-l1', '#e4e7ec'),
     padding: '8px',
@@ -225,7 +285,7 @@ var DS = {
     display: 'flex',
     alignItems: 'flex-start',
     gap: '4px',
-    padding: '5px 6px',
+    padding: '6px',
     borderRadius: '6px',
     cursor: 'pointer',
     outline: 'none',
@@ -491,6 +551,32 @@ function lhToolsVisible(busy, hovered, focused) {
   return !!(busy || hovered || focused);
 }
 
+// 字数告警线：实际汉字数超过目标 15% 就标红，提示逐段【精简】。
+// 与宿主提示词的硬上限（目标 +100 字）刻意分开：那是「写作时的约束」，这是「写完后的体检」。
+var WORD_OVER_WARN_PCT = 15;
+
+/**
+ * 头部字数徽标的告警口径（纯函数，组件与测试共用）。
+ *
+ * 用整数交叉相乘（actual×100 vs target×115）判阈值，不做 0.15 的浮点比较——
+ * 「刚好 15%」这种边界值最容易在二进制浮点里翻车。
+ * 导入稿没有目标字数（meta.words=0）时一律不告警，否则每个导入件都会红。
+ */
+function wordOverState(doc, stats) {
+  var target = Math.max(0, Math.round(Number(doc && doc.meta && doc.meta.words) || 0));
+  var actual = Math.max(0, Math.round(Number(stats && stats.cjk) || 0));
+  if (target <= 0) return { target: 0, actual: actual, over: false, ratio: 0, diff: 0, warnPct: WORD_OVER_WARN_PCT };
+  var diff = actual - target;
+  return {
+    target: target,
+    actual: actual,
+    over: actual * 100 > target * (100 + WORD_OVER_WARN_PCT),
+    ratio: diff / target,
+    diff: diff,
+    warnPct: WORD_OVER_WARN_PCT,
+  };
+}
+
 /**
  * 阶段 5：accept / undo 返回同一个 state 对象，UI 只负责把它同步回模块仓库。
  * `keepEdits:true` 是关键——不能把其它块的 diff / 在途流/撤销栈一起清掉。
@@ -505,6 +591,50 @@ function applySessionResult(res) {
 // 工具条默认留在 DOM 里但 `visibility:hidden`（不可聚焦、读屏跳过），
 // 悬停或块获得焦点时再显示——比「只在 hover 时才创建」稳定，也不会留下隐藏却可 Tab 的按钮。
 DS.toolsHidden = Object.assign({}, DS.tools, { opacity: 0, visibility: 'hidden', pointerEvents: 'none' });
+// 导出菜单同一套：收起时仍占位（不引起工具条跳动），但完全不可点、不可聚焦。
+DS.exportListHidden = Object.assign({}, DS.exportList, { opacity: 0, visibility: 'hidden', pointerEvents: 'none' });
+
+// 阶段 7：50-export.js 里才是导出能力真源，但 part 40 先求值、且冒烟测试可能只加载到 40。
+// 这里留一份**同口径**兜底，让「没有导出模块」的构建至少还有一个不崩的菜单；
+// 一旦 LH_EXPORT 到位，文案与顺序一律以 LH_EXPORT.FORMATS 为准（不在两处各写一套状态）。
+var LH_FALLBACK_FORMATS = [
+  { code: 'doc', label: 'Word (.doc)' },
+  { code: 'pdf', label: 'PDF (.pdf)' },
+  { code: 'md', label: 'Markdown (.md)' },
+  { code: 'txt', label: 'TXT (.txt)' },
+];
+
+/** 导出项列表：能拿到 LH_EXPORT.FORMATS 就用它，否则用上面的兜底（顺序固定）。 */
+function lhExportFormats() {
+  if (typeof LH_EXPORT !== 'undefined' && LH_EXPORT && Array.isArray(LH_EXPORT.FORMATS) && LH_EXPORT.FORMATS.length) {
+    return LH_EXPORT.FORMATS;
+  }
+  return LH_FALLBACK_FORMATS;
+}
+
+/** 保存态 → 徽标文案（state 真源在 LH_L1.saveState.state）。 */
+function lhSaveStateLabel(state) {
+  if (state === 'pending' || state === 'saving') return '保存中…';
+  if (state === 'saved') return '已保存';
+  if (state === 'error') return '保存失败';
+  return '未保存';
+}
+
+/** 本地 HH:MM:SS：手动保存的成功提示只关心「几点几分几秒」，不用带日期。 */
+function lhNowHms() {
+  var d = new Date();
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+}
+
+/**
+ * 阶段 7 的 Ctrl/Cmd+S 判定（顶层纯函数，UI 与窗口监听共用）。
+ * 只认「Ctrl/Cmd + s、不带 Shift/Alt」：带 Shift 的组合留给宿主/浏览器，避免抢快捷键。
+ * 外层 !! 保证严格布尔（契约片段的 && 链在缺 Ctrl/Meta 时会返回 undefined，调用方不该依赖它）。
+ */
+function lhIsSaveShortcut(e) {
+  return !!(e && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && String(e.key || '').toLowerCase() === 's');
+}
 
 function LHMainView(props) {
   var pair = react.useState(0);
@@ -600,6 +730,28 @@ function LHDocView(props) {
   var setHistoryBusy = historyBusyPair[1];
   var mountedRef = react.useRef(true);
 
+  // 阶段 7：导出下拉（open 只控制浮层显隐，4 个菜单项**常驻 DOM**）+ 两条内联提示。
+  var exportOpenPair = react.useState(false);
+  var exportOpen = exportOpenPair[0];
+  var setExportOpen = exportOpenPair[1];
+  var exportHintPair = react.useState('');
+  var exportHint = exportHintPair[0];
+  var setExportHint = exportHintPair[1];
+  var exportRootRef = react.useRef(null);
+  // 头部徽标读 LH_L1 的保存态（idle/pending/saving/saved/error），下面用 subscribeSave 同步刷新。
+  var saveInfoPair = react.useState(function () {
+    try {
+      return typeof LH_L1.getSaveState === 'function' ? LH_L1.getSaveState() : null;
+    } catch (e) {
+      return null;
+    }
+  });
+  var saveInfo = saveInfoPair[0];
+  var setSaveInfo = saveInfoPair[1];
+  var saveHintPair = react.useState('');
+  var saveHint = saveHintPair[0];
+  var setSaveHint = saveHintPair[1];
+
   function refreshHistory() {
     return LH_L1.listDocs().then(function (list) {
       if (!mountedRef.current) return;
@@ -621,6 +773,72 @@ function LHDocView(props) {
     return LH_L1.subscribeSave(function (state) {
       if (state && state.state === 'saved' && mountedRef.current) refreshHistory();
     });
+  }, []);
+
+  // 保存态徽标：订阅 LH_L1 的保存状态机，别让它与「上次保存时间」各存一份。
+  react.useEffect(function () {
+    if (!LH_L1 || typeof LH_L1.subscribeSave !== 'function') return undefined;
+    return LH_L1.subscribeSave(function (state) {
+      if (mountedRef.current) setSaveInfo(state);
+    });
+  }, []);
+
+  // 阶段 7：滚动条/打印样式由 50-export.js 注入；part 40 先求值，所以这里必须判 typeof，
+  // 缺 50-export.js 时只是没有自定义滚动条，不能让整页崩掉。
+  react.useEffect(function () {
+    try {
+      if (typeof LH_EXPORT !== 'undefined' && LH_EXPORT && typeof LH_EXPORT.ensureStyle === 'function') {
+        LH_EXPORT.ensureStyle();
+      }
+    } catch { /* 样式注入失败不影响内容与导出按钮 */ }
+  }, []);
+
+  // 点导出菜单外面收起。挂 document 是必要的：菜单浮层在头部的层叠上下文里，
+  // 点正文空白处不算「在菜单内」，但事件根本到不了 root 的 onKeyDown/onClick。
+  react.useEffect(function () {
+    if (typeof document === 'undefined' || !document || typeof document.addEventListener !== 'function') return undefined;
+    function onDocMouseDown(e) {
+      var root = exportRootRef.current;
+      if (!root || !e || !e.target) { setExportOpen(false); return; }
+      var inside = false;
+      try { inside = typeof root.contains === 'function' && root.contains(e.target); } catch { inside = false; }
+      if (!inside) setExportOpen(false);
+    }
+    document.addEventListener('mousedown', onDocMouseDown);
+    return function () {
+      try {
+        if (typeof document !== 'undefined' && document && typeof document.removeEventListener === 'function') {
+          document.removeEventListener('mousedown', onDocMouseDown);
+        }
+      } catch { /* noop */ }
+    };
+  }, []);
+
+  // Ctrl/Cmd+S 的两路监听之一（另一路是 root onKeyDown）：焦点不在预览台内部时也能存。
+  react.useEffect(function () {
+    if (typeof window === 'undefined' || !window || typeof window.addEventListener !== 'function') return undefined;
+    function onWinKey(e) {
+      if (!lhIsSaveShortcut(e)) return;
+      // root 已经处理过同一次按键（先 preventDefault 再保存），别让窗口监听再存一遍。
+      if (e && e.defaultPrevented) return;
+      // 焦点在宿主输入框里时把 Ctrl+S 还给宿主，避免「存初稿」顺手把别处的草稿也存了。
+      var activeEl = null;
+      try { activeEl = typeof document !== 'undefined' && document ? document.activeElement : null; } catch { activeEl = null; }
+      if (activeEl) {
+        var tag = String(activeEl.tagName || '').toUpperCase();
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || activeEl.isContentEditable) return;
+      }
+      if (typeof e.preventDefault === 'function') e.preventDefault();
+      handleManualSave();
+    }
+    window.addEventListener('keydown', onWinKey);
+    return function () {
+      try {
+        if (typeof window !== 'undefined' && window && typeof window.removeEventListener === 'function') {
+          window.removeEventListener('keydown', onWinKey);
+        }
+      } catch { /* noop */ }
+    };
   }, []);
 
   react.useEffect(function () {
@@ -718,21 +936,57 @@ function LHDocView(props) {
     });
   }
 
-  function exportMarkdown() {
+  /** 导出菜单项：先收起浮层再导出，成功/失败都只走内联提示（失败不弹 alert）。 */
+  function runExport(code) {
+    setExportOpen(false);
     try {
-      var markdown = LH_DOC.serializeDoc(doc);
-      var blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' });
-      var url = URL.createObjectURL(blob);
-      var a = document.createElement('a');
-      a.href = url;
-      a.download = (doc.title || '论衡初稿') + '.md';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+      if (typeof LH_EXPORT === 'undefined' || !LH_EXPORT || typeof LH_EXPORT.exportDoc !== 'function') {
+        setExportHint('导出失败：导出模块未加载');
+        return;
+      }
+      var res = LH_EXPORT.exportDoc(doc, code);
+      if (res && res.ok) {
+        // PDF 走系统打印对话框（「另存为 PDF」），没有可展示的文件名。
+        setExportHint(code === 'pdf'
+          ? '已调用打印，请在对话框里选择「另存为 PDF」'
+          : '已导出 ' + res.filename);
+      } else {
+        setExportHint('导出失败：' + ((res && res.reason) || '未知'));
+      }
     } catch (e) {
-      if (typeof window !== 'undefined' && window.alert) window.alert('导出失败：' + (e && e.message ? e.message : e));
+      setExportHint('导出失败：' + (e && e.message ? e.message : String(e)));
     }
+  }
+
+  function toggleExport() {
+    setExportOpen(function (open) { return !open; });
+  }
+
+  /**
+   * Ctrl/Cmd+S 手动保存：先给「保存中…」再按真实结果改口，全程不弹窗；
+   * 保存接口由 l1-console-core 提供，缺失时降级成内联错误而不是整页崩。
+   */
+  function handleManualSave() {
+    setSaveHint('保存中…');
+    var p = null;
+    try {
+      if (!LH_L1 || typeof LH_L1.saveNow !== 'function') throw new Error('保存接口不可用');
+      p = LH_L1.saveNow();
+    } catch (e) {
+      if (mountedRef.current) setSaveHint('保存失败：' + (e && e.message ? e.message : String(e)));
+      return;
+    }
+    if (!p || typeof p.then !== 'function') {
+      if (mountedRef.current) setSaveHint('保存失败：保存接口没有返回结果');
+      return;
+    }
+    p.then(function (r) {
+      if (!mountedRef.current) return;
+      setSaveHint(r && r.ok ? '已保存 ' + lhNowHms() : '保存失败：' + ((r && r.reason) || '未知'));
+    }).catch(function (e) {
+      if (!mountedRef.current) return;
+      setSaveHint('保存失败：' + (e && e.message ? e.message : String(e)));
+    });
   }
 
   function clearDoc() {
@@ -747,6 +1001,17 @@ function LHDocView(props) {
 
   function onKeyDown(e) {
     if (!e) return;
+    // 保存优先于撤销：Ctrl/Cmd+S 绝不能落进「撤销上一次接受」分支。
+    if (lhIsSaveShortcut(e)) {
+      if (typeof e.preventDefault === 'function') e.preventDefault();
+      handleManualSave();
+      return;
+    }
+    // 导出菜单开着时，Esc 只负责收起浮层，不再往下走撤销。
+    if (e.key === 'Escape' && exportOpen) {
+      setExportOpen(false);
+      return;
+    }
     var mod = e.ctrlKey || e.metaKey;
     if (mod && !e.shiftKey && (e.key === 'z' || e.key === 'Z')) {
       if (typeof e.preventDefault === 'function') e.preventDefault();
@@ -761,7 +1026,27 @@ function LHDocView(props) {
   if (LH_L1.hasLayout()) {
     actions.push(h('button', { style: DS.btn, onClick: back, key: 'back', type: 'button' }, '返回对话'));
   }
-  actions.push(h('button', { style: DS.btn, onClick: exportMarkdown, key: 'export', type: 'button' }, '导出 Markdown'));
+  // 阶段 7：四格式导出下拉（替代原先只导 Markdown 的按钮）。
+  actions.push(h('div', { key: 'export', ref: exportRootRef, style: DS.exportWrap },
+    h('button', {
+      type: 'button',
+      style: DS.btn,
+      'aria-haspopup': 'menu',
+      'aria-expanded': exportOpen ? 'true' : 'false',
+      onClick: toggleExport,
+    }, '导出 ▾'),
+    h('div', { role: 'menu', style: exportOpen ? DS.exportList : DS.exportListHidden, 'aria-label': '导出格式' },
+      lhExportFormats().map(function (f) {
+        return h('button', {
+          key: f.code,
+          type: 'button',
+          role: 'menuitem',
+          'data-export': f.code,
+          style: DS.exportItem,
+          onClick: function () { runExport(f.code); },
+        }, f.label);
+      }))));
+  // 清空仍是最后一个动作：危险操作离「导出」最远，误点成本最高。
   actions.push(h('button', { style: DS.btnDanger, onClick: clearDoc, key: 'clear', type: 'button' }, '清空'));
 
   // 正文里跳过 H1（标题已经在头部显示一次）
@@ -773,18 +1058,53 @@ function LHDocView(props) {
     blocks.push(b);
   }
 
+  // 成功/失败共用一条提示位；失败用红字（不为一个布尔值再开一个 state）。
+  var saveHintStyle = saveHint && saveHint.indexOf('保存失败') === 0 ? DS.saveHintErr : DS.saveHint;
+
+  // 字数体检：超目标 15% → 徽标标红 + 一条「去【精简】」的提示。
+  // 直接读当前 docStats 与 doc.meta.words，任一改动都会经过组件的重渲染路径，不需要额外订阅。
+  var wordState = wordOverState(doc, stats);
+  var wordPct = Math.round(wordState.ratio * 100);
+  var wordLabel = wordState.target > 0
+    ? stats.cjk + ' / ' + wordState.target + ' 字'
+    : stats.cjk + ' 字';
+  var wordTitle = wordState.over
+    ? '字数超标，请选中多余段落点击【精简】'
+    : wordState.target > 0
+      ? ('目标 ' + wordState.target + ' 字，当前 ' + stats.cjk + ' 字（'
+        + (wordPct >= 0 ? '+' : '') + wordPct + '%）；超过 ' + wordState.warnPct + '% 会标红提醒')
+      : ('当前 ' + stats.cjk + ' 字；本文没有目标字数（导入稿）');
+
   return h('div', { style: DS.wrap, tabIndex: 0, onKeyDown: onKeyDown },
     h('div', { style: DS.head },
       h('div', { style: DS.headMain },
         h('h1', { style: DS.title, title: doc.title || '' }, doc.title || '未命名初稿'),
         h('div', { style: DS.meta },
           h('span', { style: DS.badge }, scenario ? scenario.label : '初稿'),
-          h('span', { style: DS.badge }, stats.cjk + ' 字'),
-          h('span', { style: DS.badge }, '分块预览'))),
+          h('span', {
+            style: wordState.over ? DS.badgeOver : DS.badge,
+            'data-lh-words': '1',
+            'data-lh-words-over': wordState.over ? '1' : '0',
+            title: wordTitle,
+            'aria-label': wordTitle,
+          }, wordLabel),
+          wordState.over
+            ? h('span', { style: DS.wordsHint, 'data-lh-words-hint': '1' },
+              '超目标 ' + wordPct + '%，逐段点【精简】可压回去')
+            : null,
+          h('span', { style: DS.badge }, '分块预览'),
+          // 保存态徽标：idle/pending/saving/saved/error，与 LH_L1 的状态机同名同义。
+          h('span', {
+            style: DS.saveBadge,
+            'data-lh-save-state': (saveInfo && saveInfo.state) || 'idle',
+            title: saveInfo && saveInfo.error ? String(saveInfo.error) : 'Ctrl/Cmd+S 立即保存',
+          }, lhSaveStateLabel(saveInfo && saveInfo.state)),
+          saveHint ? h('span', { style: saveHintStyle, 'data-lh-save-hint': '1' }, saveHint) : null,
+          exportHint ? h('span', { style: DS.exportHint, 'data-lh-export-hint': '1' }, exportHint) : null)),
       h('div', { style: DS.actions }, actions)),
     h('div', { style: DS.body },
       h('aside', { style: DS.outline, 'aria-label': '大纲与历史文稿' },
-        h('div', { style: DS.outlineScroll },
+        h('div', { className: 'lh-outline-scroll', style: Object.assign({}, DS.outlineScroll, { scrollbarGutter: 'stable', overscrollBehavior: 'contain' }) },
           h('div', { style: DS.outlineTitle }, '大纲'),
           navEntries.length
             ? navEntries.map(function (node) {
@@ -799,7 +1119,7 @@ function LHDocView(props) {
               }, node.title);
             })
             : h('div', { style: DS.outlineEmpty }, '还没有标题')),
-        h('div', { style: DS.historyBox, 'aria-label': '历史文稿' },
+        h('div', { className: 'lh-history-box', style: Object.assign({}, DS.historyBox, { scrollbarGutter: 'stable', overscrollBehavior: 'contain' }), 'aria-label': '历史文稿' },
           h('div', { style: DS.historyTitle }, h('span', null, '历史文稿'), historyBusy ? h('span', null, '加载中…') : null),
           historyErr ? h('div', { style: DS.historyErr }, historyErr) : null,
           history.length
@@ -807,7 +1127,7 @@ function LHDocView(props) {
               return h(LHHistoryItem, { key: item.id, item: item, onOpen: openHistory, onDelete: deleteHistory });
             })
             : h('div', { style: DS.historyEmpty }, '还没有本地文稿'))),
-      h('div', { style: DS.content, onScroll: onScroll },
+      h('div', { className: 'lh-content', style: Object.assign({}, DS.content, { scrollbarGutter: 'stable', overscrollBehavior: 'contain' }), onScroll: onScroll },
         h('article', { style: DS.article },
           blocks.length ? blocks.map(renderBlock) : h('div', { style: DS.empty }, '正文为空')))));
 }
@@ -1111,6 +1431,7 @@ if (typeof exports !== 'undefined' && exports) {
     renderBlock: renderBlock,
     outlineForNav: outlineForNav,
     lhToolsVisible: lhToolsVisible,
+    lhIsSaveShortcut: lhIsSaveShortcut,
     LH_EDITABLE_TYPES: LH_EDITABLE_TYPES,
   };
 }

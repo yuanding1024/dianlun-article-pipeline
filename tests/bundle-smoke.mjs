@@ -63,6 +63,24 @@ assert.equal(typeof mod.__v20.LH_L1.getState, 'function');
 assert.equal(typeof mod.__v20.LH_L1.setUndo, 'function');
 assert.match(source, /var LH_EDITABLE_TYPES/, 'L2 分块改写 UI 应被注入');
 
+// 阶段 7：多格式导出（Word/PDF/Markdown/TXT）、手动保存、秒级 projectId、自绘新建/覆盖弹窗。
+assert.ok(mod.__v20.LH_EXPORT && typeof mod.__v20.LH_EXPORT.exportDoc === 'function', '导出模块应被注入并挂到 __v20');
+assert.deepEqual(mod.__v20.LH_EXPORT.FORMATS.map((f) => f.code), ['doc', 'pdf', 'md', 'txt'], '导出格式与顺序固定');
+assert.equal(typeof mod.__v20.LH_EXPORT.toWordHtml, 'function');
+assert.equal(typeof mod.__v20.LH_EXPORT.toText, 'function');
+assert.equal(typeof mod.__v20.LH_EXPORT.ensureStyle, 'function');
+assert.equal(typeof mod.__v20.LH_L1.saveNow, 'function', '阶段 7：Ctrl+S 手动保存入口应导出');
+assert.equal(typeof mod.__v20.LH_L1.importDoc, 'function', '阶段 7 追加：外部文本导入入口应导出');
+assert.equal(mod.__v20.LH_L1.MAX_IMPORT_CHARS, 200000, '导入上限应为 200000 字');
+const importedDoc = mod.__v20.LH_L1.importDoc('导入的标题\n\n导入的正文。', {});
+assert.match(importedDoc.project, /^\d{8}-\d{6}$/, '导入文稿也要秒级 projectId');
+assert.equal(importedDoc.meta.scenario, 'other', '导入文稿的场景固定为 other');
+assert.match(mod.__v20.LH_L1.makeProjectId(), /^\d{8}-\d{6}$/, '阶段 7：projectId 精度到秒');
+assert.equal(typeof mod.__v20.lhIsSaveShortcut, 'function', '阶段 7：Ctrl+S 判定应导出');
+assert.match(source, /var LH_EXPORT = \(function/, '导出片段应被注入到 factory 作用域');
+assert.ok(!/window\.confirm\([^)]*重新生成会覆盖/.test(source), '阶段 7 起不应再用原生 confirm 做覆盖确认');
+assert.match(source, /body\.lh-printing/, '打印样式应随包注入');
+
 // 阶段 4（UI 搬家）：dock 席位必须**零注册**；侧栏 + main 仍是唯一入口。
 assert.ok(!/\.inject\(\s*['"]conversation\.input\.dock['"]/.test(source), '阶段 4 起不应再 inject conversation.input.dock');
 assert.ok(!('dock' in mod.__panel.SEATS), 'SEATS 不应再有 dock 字段');

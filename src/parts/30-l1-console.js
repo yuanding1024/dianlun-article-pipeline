@@ -278,7 +278,62 @@ var L1S = {
     outline: 'none',
   },
   dialogActions: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' },
+  // ── 新手引导卡片（首次运行）────────────────────────────────────────────────
+  // 复用 settings 那一套 overlay + dialog，只多三行「步骤」。刻意不做多页引导：
+  // 用户要的是「三步看懂」，不是再来一份说明书。
+  guideTitle: { fontSize: '18px', fontWeight: 700, lineHeight: 1.35 },
+  guideSteps: { display: 'flex', flexDirection: 'column', gap: '10px' },
+  guideStep: {
+    display: 'flex',
+    gap: '10px',
+    alignItems: 'flex-start',
+    padding: '10px 12px',
+    borderRadius: '10px',
+    border: '0.5px solid ' + T('--dsw-alias-border-l1', '#e4e7ec'),
+    background: T('--dsw-alias-bg-layer-2', '#f7fafc'),
+  },
+  guideNum: {
+    flex: '0 0 auto',
+    width: '20px',
+    height: '20px',
+    borderRadius: '999px',
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    fontSize: '11.5px',
+    fontWeight: 700,
+    color: '#ffffff',
+    background: T('--dsw-alias-brand-primary', '#4f6ef7'),
+    marginTop: '1px',
+  },
+  guideStepBody: { display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 },
+  guideStepTitle: { fontSize: '13px', fontWeight: 650 },
+  guideStepText: {
+    fontSize: '12px',
+    lineHeight: 1.6,
+    color: T('--dsw-alias-label-secondary', '#4a5568'),
+  },
 };
+
+/**
+ * 新手引导的三步。文案与「阶段 7 已上线的功能」逐一对应，不写还没做的能力：
+ * ① 表单生成 + 导入文本（阶段 4/7）；② L2 悬停工具条 + diff 接受/拒绝（阶段 4/5）；
+ * ③ autosave + 历史文稿 + 四格式导出（阶段 6/7）。
+ */
+var LH_GUIDE_STEPS = [
+  {
+    title: '快速开局',
+    text: '选场景、定要求，一键生成初稿；已有草稿可以点「导入文本」，粘进来直接精修。',
+  },
+  {
+    title: '段落手术',
+    text: '进入预览台后把鼠标悬停在段落上，用【扩写 / 精简 / 学术化 / 重写】；先看红绿 Diff，再决定接受或拒绝。',
+  },
+  {
+    title: '安全与导出',
+    text: '所有修改在本机自动保存、不怕丢；左侧「历史文稿」随时切回旧稿，满意后一键导出 Word / PDF 交作业。',
+  },
+];
 
 function LHConsole(props) {
   var wide = !!(props && props.mode === 'main');
@@ -309,6 +364,23 @@ function LHConsole(props) {
   var asking = pairAsk[0];
   var setAsking = pairAsk[1];
 
+  // 阶段 7：有旧稿时不再用浏览器原生确认框，改为自绘二选一弹窗（新建 / 覆盖）。
+  // null = 不弹；'ask' = 已过校验与授权，等用户选。
+  var pairChoose = react.useState(null);
+  var choose = pairChoose[0];
+  var setChoose = pairChoose[1];
+
+  // 阶段 7 追加：导入外部文本。三个状态的位置固定在 choose 之后，hook 顺序不随分支变化。
+  var pairImportOpen = react.useState(false);
+  var importOpen = pairImportOpen[0];
+  var setImportOpen = pairImportOpen[1];
+  var pairImportText = react.useState('');
+  var importText = pairImportText[0];
+  var setImportText = pairImportText[1];
+  var pairImportErr = react.useState(null);
+  var importErr = pairImportErr[0];
+  var setImportErr = pairImportErr[1];
+
   var pairProg = react.useState(0);
   var progress = pairProg[0];
   var setProgress = pairProg[1];
@@ -320,6 +392,14 @@ function LHConsole(props) {
   var pairSettings = react.useState(false);
   var settingsOpen = pairSettings[0];
   var setSettingsOpen = pairSettings[1];
+
+  // 新手引导：只在「没看过」时开场弹一次；点「开始使用」写 localStorage 后不再打扰。
+  // 用惰性初始化读取，避免每次渲染都去碰 localStorage。
+  var pairGuide = react.useState(function () {
+    try { return !LH_L1.hasSeenGuide(); } catch (e) { return false; }
+  });
+  var guideOpen = pairGuide[0];
+  var setGuideOpen = pairGuide[1];
 
   var pairKeys = react.useState({ deepseek: '', kimi: '' });
   var keyInputs = pairKeys[0];
@@ -386,7 +466,14 @@ function LHConsole(props) {
     setProgress(0);
   }
 
-  function doGenerate() {
+  /** 关掉新手引导并记一笔：写失败（配额/隐私模式）也要关，不能把用户锁在遮罩后面。 */
+  function closeGuide() {
+    try { LH_L1.markGuideSeen(); } catch (e) { /* noop */ }
+    setGuideOpen(false);
+  }
+
+  function doGenerate(mode) {
+    mode = mode || 'new';
     if (abortRef.current) return; // 双击/重入：同一时刻只允许一条初稿流
     setAsking(false);
     setErr(null);
@@ -418,7 +505,9 @@ function LHConsole(props) {
         try {
           var doc = LH_L1.makeDoc(data && data.text ? data.text : '', cfg);
           // 阶段 6：新初稿分配时间戳 projectId，后续 autosave 写入 run/<id>/doc.json。
-          doc.project = LH_L1.makeProjectId();
+          // 阶段 7：「覆盖」沿用旧稿的 projectId（历史列表里还是同一条），「新建」才换新号。
+          var targetId = (mode === 'overwrite' && existing && existing.project) ? existing.project : LH_L1.makeProjectId();
+          doc.project = targetId;
           doc.updatedAt = Date.now();
           LH_L1.setDoc(doc);
           setGenState('idle');
@@ -459,19 +548,82 @@ function LHConsole(props) {
       setErr(message);
       return;
     }
-    if (existing && typeof window !== 'undefined' && window.confirm) {
-      if (!window.confirm('当前已有一份初稿，重新生成会覆盖它。继续？')) return;
-    }
     if (!LH_L1.hasConsent()) {
       setAsking(true);
       return;
     }
-    doGenerate();
+    proceed();
+  }
+
+  /** 已过校验与授权后的真正入口：有旧稿先让用户选「新建」还是「覆盖」，没有就直接生成。 */
+  function proceed() {
+    // 走到这里授权已成立；若是刚在「首次使用」面板点「同意并生成」，必须把那个面板收掉，
+    // 否则在二选一弹窗里点「取消」会退回到一个已经无效的授权提示。
+    setAsking(false);
+    if (existing) {
+      setChoose('ask');
+      return;
+    }
+    doGenerate('new');
+  }
+
+  /** 新建：先把旧稿立即落盘（否则新稿一写完，历史列表里那份旧稿可能还是上次防抖前的旧内容），
+   *  落盘失败也必须继续——旧稿保存不了不是卡住新稿的理由。 */
+  function chooseNew() {
+    setChoose(null);
+    setNote('正在新建文稿，旧稿将保留在历史文稿中…');
+    LH_L1.flushAutosave().then(function () {
+      doGenerate('new');
+    }, function () {
+      doGenerate('new');
+    });
+  }
+
+  /** 覆盖：沿用旧稿 projectId，直接开新流（进度/abort 逻辑完全复用 doGenerate）。 */
+  function chooseOverwrite() {
+    setChoose(null);
+    doGenerate('overwrite');
   }
 
   function consentAndGo() {
     LH_L1.grantConsent();
-    doGenerate();
+    proceed();
+  }
+
+  function openImport() {
+    setImportOpen(true);
+    setImportText('');
+    setImportErr(null);
+  }
+
+  function closeImport() {
+    setImportOpen(false);
+    setImportText('');
+    setImportErr(null);
+  }
+
+  /**
+   * 导入是显式动作：拿到 doc 立刻 setDoc，再马上 flush 一次——不能让它「等 2 秒防抖」，
+   * 否则用户导入后立刻关掉页面就丢稿。导入必然是新 projectId，旧稿自动留在历史文稿，
+   * 所以**不弹「新建 / 覆盖」**二选一。
+   */
+  function doImport() {
+    try {
+      var doc = LH_L1.importDoc(importText, { model: cfg.model });
+      LH_L1.setDoc(doc);
+      LH_L1.flushAutosave();
+      setImportOpen(false);
+      setImportText('');
+      setImportErr(null);
+      // 直接进 L2：main 形态通知父级；旧的行内兜底形态才走 layout。
+      if (wide) {
+        if (typeof props.onGenerated === 'function') props.onGenerated();
+      } else if (!LH_L1.openPanel()) {
+        setNote('已导入。请点左侧栏「论衡」图标打开手术台。');
+      }
+    } catch (e) {
+      setImportErr(e && e.message ? e.message : String(e));
+    }
   }
 
   function switchWorkbench() {
@@ -581,6 +733,47 @@ function LHConsole(props) {
           h('button', { style: L1S.primary, onClick: saveKeySettings, disabled: keyBusy }, keyBusy ? '保存中…' : '保存 Key'))));
   }
 
+  if (choose === 'ask') {
+    // 说明里点明两种选择对「项目号 / 历史文稿」的影响，用户不必猜「覆盖」会不会丢旧稿。
+    return h('div', { style: L1S.overlay, role: 'dialog', 'aria-modal': 'true', 'aria-label': '新建或覆盖初稿' },
+      h('div', { style: L1S.dialog },
+        h('div', { style: L1S.dialogTitle }, '已有初稿《' + ((existing && existing.title) || '未命名') + '》'),
+        h('div', { style: L1S.dialogNote },
+          '新建会分配一个新的项目号，旧稿自动留在「历史文稿」里；覆盖则直接改写当前这一份。'),
+        h('div', { style: L1S.dialogActions },
+          h('button', { type: 'button', style: L1S.primary, onClick: chooseNew }, '新建文稿（保留旧稿）'),
+          h('button', { type: 'button', style: L1S.danger, onClick: chooseOverwrite }, '覆盖当前稿'),
+          h('button', { type: 'button', style: L1S.ghost, onClick: function () { setChoose(null); } }, '取消'))));
+  }
+
+  if (importOpen) {
+    // 计数与块数只是**纯前端预览**：不写盘、不落文档，让用户在导入前知道自己会得到什么。
+    var importChars = Array.from(importText).length;
+    var importBlockCount = importChars ? LH_DOC.parseMarkdown(importText).length : 0;
+    return h('div', { style: L1S.overlay, role: 'dialog', 'aria-modal': 'true', 'aria-label': '导入外部文本' },
+      h('div', { style: L1S.dialog },
+        h('div', { style: L1S.dialogTitle }, '导入外部文本'),
+        h('div', { style: L1S.dialogNote },
+          '把外部纯文本或 Markdown 粘进来。导入会分配一个新的项目号并存到本机，然后直接进入手术台，可逐段扩写 / 精简。'),
+        h('textarea', {
+          style: L1S.req,
+          rows: 12,
+          maxLength: LH_L1.MAX_IMPORT_CHARS,
+          spellCheck: false,
+          value: importText,
+          placeholder: '在这里粘贴纯文本或 Markdown……',
+          'aria-label': '待导入文本',
+          onChange: function (e) { setImportText(e.target.value); setImportErr(null); },
+        }),
+        h('div', { style: L1S.row },
+          h('span', { style: L1S.small }, importChars + ' / ' + LH_L1.MAX_IMPORT_CHARS + ' 字'),
+          h('span', { style: L1S.small }, importChars ? '将解析为 ' + importBlockCount + ' 个块' : '等待输入')),
+        importErr ? h('div', { style: L1S.err }, importErr) : null,
+        h('div', { style: L1S.dialogActions },
+          h('button', { type: 'button', style: L1S.primary, onClick: doImport, disabled: !importText.trim() }, '导入并打开'),
+          h('button', { type: 'button', style: L1S.ghost, onClick: closeImport }, '取消'))));
+  }
+
   if (asking) {
     var modelLabel = (LH_L1.modelByCode(cfg.model) || LH_L1.MODELS[0]).label;
     return h('div', { style: L1S.consent },
@@ -644,6 +837,12 @@ function LHConsole(props) {
       onClick: openSettings,
       title: '设置 DeepSeek / Kimi API Key',
     }, '⚙️ 设置'),
+    h('button', {
+      style: L1S.ghost,
+      type: 'button',
+      onClick: openImport,
+      title: '把外部纯文本 / Markdown 粘进来，直接进入手术台',
+    }, '导入文本'),
     h('button', {
       style: L1S.ghost,
       type: 'button',
@@ -711,6 +910,36 @@ function LHConsole(props) {
         },
       }, '打开预览'),
       h('button', { style: L1S.ghost, onClick: start }, '重新生成')));
+  }
+
+  // 首次运行欢迎卡片：盖在整个表单上方（fixed 遮罩），点「开始使用」后写 localStorage 不再弹。
+  // 放在 kids 末尾是为了不打断上面表单的高度计算；层级由 overlay 的 position:fixed + zIndex 决定。
+  if (guideOpen) {
+    kids.push(h('div', {
+      style: L1S.overlay,
+      role: 'dialog',
+      'aria-modal': 'true',
+      'aria-label': '新手引导',
+      'data-lh-guide': '1',
+      key: 'guide',
+    },
+    h('div', { style: L1S.dialog },
+      h('div', { style: L1S.guideTitle }, '◈ 欢迎使用论衡'),
+      h('div', { style: L1S.dialogNote }, '三步就能交出一篇改得动的初稿。看完点「开始使用」，这个卡片不会再出现。'),
+      h('div', { style: L1S.guideSteps }, LH_GUIDE_STEPS.map(function (step, i) {
+        return h('div', { key: step.title, style: L1S.guideStep, 'data-lh-guide-step': String(i + 1) },
+          h('span', { style: L1S.guideNum }, String(i + 1)),
+          h('div', { style: L1S.guideStepBody },
+            h('div', { style: L1S.guideStepTitle }, step.title),
+            h('div', { style: L1S.guideStepText }, step.text)));
+      })),
+      h('div', { style: L1S.dialogActions },
+        h('button', {
+          type: 'button',
+          style: sPrimary,
+          onClick: closeGuide,
+          'data-lh-guide-start': '1',
+        }, '开始使用')))));
   }
 
   return h('div', { style: sWrap }, kids);

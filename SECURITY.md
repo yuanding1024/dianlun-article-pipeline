@@ -1,14 +1,14 @@
 # 安全策略（SECURITY）
 
-> 版本：v19.27.21（DSH 原生插件）
+> 版本：v20.0.0（DSH 原生插件）
 
 ## 上报漏洞
 
 发现安全问题时**请勿开公开 issue**。请通过以下任一私密渠道上报：
 
-- GitHub **Private vulnerability reporting**（推荐）：<https://github.com/zuoyunlai/lunheng-article-pipeline-dsh/security/advisories/new>
+- GitHub **Private vulnerability reporting**（推荐）：<https://github.com/yuanding1024/lunheng/security/advisories/new>
   > **v18.2.4 复核（第三方审计 D.2）**：该开关此前**没开**——`GET /repos/…/private-vulnerability-reporting` 返回 `{"enabled":false}`，即本节旧文写的「仓库 → Security → Report a vulnerability」**当时是个死链**（公开仓库上尤其糟：报告者照文档走却找不到入口，只剩开公开 issue 一途）。现已开启并核验为 `{"enabled":true}`。
-- 邮件：`zuoyunlai@outlook.com`（标题加 `[SECURITY] lunheng-article-pipeline`）
+- 邮件：`yuanding1024@users.noreply.github.com`（标题加 `[SECURITY] lunheng-article-pipeline`）
 
 请在报告中给出：受影响版本（`package.json` 的 `version`）、复现步骤、影响面判断、以及你期望的披露时限。
 

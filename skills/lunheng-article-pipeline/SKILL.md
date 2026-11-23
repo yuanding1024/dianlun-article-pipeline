@@ -236,11 +236,11 @@ whenToUse: "「何时该用」与「何时不该用」的完整判据已并入 d
 
 ## License
 
-本技能以 **MIT License** 发布 — Copyright (c) 2026 左运来 (zuoyunlai)。完整文本见 [`LICENSE`](LICENSE)；允许商业使用、修改、分发，需保留版权声明。
+本技能以 **MIT License** 发布 — Copyright (c) 2026 左运来 (zuoyunlai)；Copyright (c) 2026 yuanding1024。完整文本见 [`LICENSE`](LICENSE)；允许商业使用、修改、分发，需保留版权声明。
 
 ---
 
 ## 📦 发布面（维护者向，运行期不必读）
 
 > **单一真源 = [`references/maintainers.md`](references/maintainers.md) §四「发布面事实」**——npm 包**含/不含**什么、双重机械保证（files 白名单 + `repo-hygiene-check` 负清单 + `pack-smoke` mustNotShip）、`latest`/`dsh` dist-tag 由 OIDC 维护、**核验陷阱（`npm view` 读缓存/镜像 ⇒ 权威结论直查注册表 API 或跑 `node scripts/dist-tag-check.mjs`）**，全在该节。
-> 教训沉淀为「建议待主人 review」，不自动写入共享状态；完整设计见 <https://github.com/zuoyunlai/lunheng-article-pipeline-dsh>。
+> 教训沉淀为「建议待主人 review」，不自动写入共享状态；完整设计见 <https://github.com/yuanding1024/lunheng>。

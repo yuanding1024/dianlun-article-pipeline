@@ -97,6 +97,15 @@ node --test --test-isolation=none "tests/*.test.mjs"
 **装前必读**：[`SECURITY.md`](SECURITY.md) —— 开关、默认值、残余风险与漏洞上报方式。
 导出物中的外源文本一律转义，链接只放行 `http/https/mailto` 与相对路径。
 
+## 致谢
+
+本项目基于 **lunheng-article-pipeline 19.27.21**（MIT License，原作者 左运来 /
+[@zuoyunlai](https://github.com/zuoyunlai)）构建。v20 的两级工作台、BYOK 模型桥、本地文稿仓库与
+多格式导出均在其基线上扩展，原始版权声明保留于 [`LICENSE`](LICENSE)。
+
+- 原项目：<https://github.com/zuoyunlai/lunheng-article-pipeline-dsh>
+- 早期版本线：<https://github.com/zuoyunlai/lunheng-article-pipeline>
+
 ## 许可
 
 [MIT](LICENSE)。允许商业使用、修改、分发，保留版权声明即可。

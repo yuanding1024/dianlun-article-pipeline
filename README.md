@@ -102,6 +102,15 @@ path fence (lexical → structural → realpath).
 a vulnerability. Text in exported documents is always escaped, and links only allow `http/https/mailto` or
 relative paths.
 
+## Acknowledgements
+
+Built on **lunheng-article-pipeline 19.27.21**, MIT-licensed, by 左运来 ([@zuoyunlai](https://github.com/zuoyunlai)).
+The v20 workbench (two-stage UI), BYOK model bridge, local document store and multi-format export extend that
+baseline; the original copyright notice is retained in [`LICENSE`](LICENSE).
+
+- Original project: <https://github.com/zuoyunlai/lunheng-article-pipeline-dsh>
+- Earlier version line: <https://github.com/zuoyunlai/lunheng-article-pipeline>
+
 ## License
 
 [MIT](LICENSE). Commercial use, modification and redistribution are permitted; keep the copyright notice.

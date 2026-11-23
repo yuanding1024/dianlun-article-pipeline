@@ -72,4 +72,4 @@ node --test tests/route.test.mjs
 
 ## License
 
-MIT — Copyright (c) 2026 左运来 (zuoyunlai)
+MIT — Copyright (c) 2026 左运来 (zuoyunlai)；Copyright (c) 2026 yuanding1024

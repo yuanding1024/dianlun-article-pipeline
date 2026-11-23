@@ -1,5 +1,7 @@
 # लुन्हेंग (lunheng-article-pipeline) — बहु-एजेंट दीर्घ-लेख पाइपलाइन
 
+> ⚠️ 本页尚未同步 v20（This translation still describes v19；v20 的内容见 [README.md](README.md) / [README-zh.md](README-zh.md)）。
+
 > 版本：v19.27.21（DSH bundle：package.json + cordis.patch.yml + lib/index.js）
 
 > 🌐 [English](README.md) ｜ [中文](README-zh.md) ｜ [Español](README-es.md) ｜ [Português](README-pt.md) ｜ **हिन्दी**（यह फ़ाइल）

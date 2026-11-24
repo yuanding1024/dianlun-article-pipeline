@@ -483,6 +483,35 @@ test('字数严苛要求：硬上限写进 prompt，结构按总字数反推（6
   }
 });
 
+test('语气库：9 档全部进 prompt，中规中矩/积极向上/犀利深刻/活泼网感各带自己的指令', () => {
+  assert.deepEqual(Object.keys(DRAFT_TONES), [
+    'staid', 'academic', 'plain', 'formal', 'emotional', 'positive', 'critical', 'viral', 'humorous',
+  ]);
+  assert.equal(DRAFT_TONES.staid.label, '中规中矩');
+  assert.equal(DRAFT_TONES.formal.label, '官方正式');
+
+  const build = (tone) => buildDraftMessages({ scenario: 'course', topic: '题目', words: 1200, requirements: '', tone });
+
+  // 每一档都要真的拼进 user prompt（label + instruction），不能只有下拉框有。
+  for (const [code, spec] of Object.entries(DRAFT_TONES)) {
+    const u = build(code)[1].content;
+    assert.ok(u.includes(spec.label), `${code} 的标签没进 prompt`);
+    assert.ok(u.includes(spec.instruction), `${code} 的指令没进 prompt`);
+  }
+
+  // 新增档的关键约束必须能被断言命中（防止以后把指令改空）。
+  assert.match(build('staid')[1].content, /不堆砌生僻词/);
+  assert.match(build('staid')[1].content, /不显露极端观点/);
+  assert.match(build('staid')[1].content, /及格要求/);
+  assert.match(build('positive')[1].content, /收获与展望/);
+  assert.match(build('critical')[1].content, /不为人身攻击/);
+  assert.match(build('viral')[1].content, /信息密度优先于段子/);
+
+  // 旧代号 official 已废弃：必须被校验拦下，客户端不可能把它送上来。
+  assert.equal(validateDraftPayload({ scenario: 'course', topic: '题目', words: 1200, tone: 'official' }).ok, false);
+  assert.equal(validateDraftPayload({ scenario: 'course', topic: '题目', words: 1200, tone: 'staid' }).ok, true);
+});
+
 test('凭据：文件优先 / 缺失 / 坏 JSON / 环境变量兜底 / 嵌套双 provider', () => {
   try {
     const okFile = tmpFile('c1.json', '{"apiKey":"sk-file-12345678","baseUrl":"https://api.deepseek.com/","model":"deepseek-chat"}');

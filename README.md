@@ -22,7 +22,7 @@ every character you edit in the UI lands back on disk as a Markdown file.
 | 🔑 | **Bring your own key** | DeepSeek or Kimi; the key is written only to `~/.dsh/lunheng/credentials.json`, never echoed, never logged |
 | 💾 | **Local autosave** | Debounced 2-second save to `run/<project>/doc.json`; the history list switches back to any earlier draft |
 | 📤 | **Four export formats** | Word / PDF / Markdown / TXT — ready to hand in |
-| 🎛️ | **30 scenarios × 5 tones** | From course papers and proposals to long-form blog posts, each with its own default length |
+| 🎛️ | **30 scenarios × 9 tones** | From course papers and proposals to long-form blog posts, each with its own default length |
 | 🕵️ | **9-role pipeline** | T1–T9, none substitutable; triangulated evidence + 26-item mechanical M-gate + G0–G14 audit + Chinese AI-trace gate |
 | 📦 | **Zero third-party deps** | `lib/index.js` is plain ESM importing no host module; the build is text concatenation, no bundler |
 

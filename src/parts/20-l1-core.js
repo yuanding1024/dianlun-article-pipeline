@@ -71,12 +71,17 @@ var LH_L1 = (function () {
     { label: '其他/通用', codes: ['other', 'contest', 'wechat'] },
   ];
 
+  // 语气档：顺序与代号必须与宿主 `lib/edit.mjs` 的 DRAFT_TONES 同序同码（测试对账）。
   var TONES = [
+    { code: 'staid', label: '中规中矩' },
     { code: 'academic', label: '学术严谨' },
     { code: 'plain', label: '通俗易懂' },
-    { code: 'official', label: '官方正式' },
-    { code: 'humorous', label: '幽默风趣' },
+    { code: 'formal', label: '官方正式' },
     { code: 'emotional', label: '情感充沛' },
+    { code: 'positive', label: '积极向上' },
+    { code: 'critical', label: '犀利深刻' },
+    { code: 'viral', label: '活泼网感' },
+    { code: 'humorous', label: '幽默风趣' },
   ];
 
   var MODELS = [

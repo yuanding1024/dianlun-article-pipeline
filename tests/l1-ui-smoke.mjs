@@ -313,20 +313,59 @@ test('历史文稿条目：标题/场景/时间可见，删除与点击回调正
   assert.equal(opened, item);
 });
 
-test('L1 切换工作台：有稿时回调，无稿时留在表单', () => {
+test('L1 切换工作台：任何时候都可点（无稿也要能进 L2 翻历史文稿）', () => {
   let called = 0;
   const doc = api.LH_L1.makeDoc('# 标题\n\n正文', { topic: '题目' });
   api.LH_L1.setDoc(doc);
   let tree = api.LHConsole({ onSwitchWorkbench() { called += 1; } });
   const btn = findNodes(tree, (n) => n.type === 'button' && textOf(n) === '切换工作台')[0];
+  assert.equal(btn.props.disabled, undefined, '有稿时按钮不应置灰');
   btn.props.onClick();
   assert.equal(called, 1);
 
+  // v20 需求二：没有初稿也必须能切走 —— 用户只是想看「历史文稿」。
   api.LH_L1.clearDoc();
   tree = api.LHConsole({ onSwitchWorkbench() { called += 1; } });
   const btn2 = findNodes(tree, (n) => n.type === 'button' && textOf(n) === '切换工作台')[0];
+  assert.equal(btn2.props.disabled, undefined, '无稿时按钮同样不能置灰');
   btn2.props.onClick();
-  assert.equal(called, 1, '没有初稿时不应切走');
+  assert.equal(called, 2, '没有初稿时也要放行到 L2');
+});
+
+test('L2 空工作台：无稿时仍显示历史文稿与大綱，正文区给空状态卡片', () => {
+  api.LH_L1.clearDoc();
+  const tree = api.LHDocView({ doc: null, onOpenForm() {} });
+  const words = texts(tree).join('|');
+  // 头部：不再是「未命名初稿」，而是明确的空工作台态。
+  assert.match(words, /未选择文稿/);
+  assert.match(words, /空工作台/);
+  assert.doesNotMatch(words, /未命名初稿/);
+  // 左侧栏照常：大纲占位 + 历史文稿列表（这是「进 L2 看历史」的正当理由）。
+  assert.match(words, /大纲/);
+  assert.match(words, /历史文稿/);
+  // 正文区：空状态卡片，且带可被选择器命中的标记。
+  const card = findNodes(tree, (n) => n.props && n.props['data-lh-empty-doc'])[0];
+  assert.ok(card, '无稿时应渲染空状态卡片');
+  assert.match(textOf(card), /暂无正在编辑的正文/);
+  assert.match(textOf(card), /历史文稿/, '文案要指路到左侧历史列表');
+  assert.match(textOf(card), /返回 L1/, '文案要指路回 L1');
+  // 没有正文可导/可清时，这两个按钮不该出现。
+  assert.equal(findNodes(tree, (n) => n.type === 'button' && textOf(n) === '导出 ▾').length, 0);
+  assert.equal(findNodes(tree, (n) => n.type === 'button' && textOf(n) === '清空').length, 0);
+});
+
+test('L2 空工作台：选中历史文稿后空状态消失、正文出现', () => {
+  // 用户从 L1 切进来（doc=null）→ 空状态；点左侧历史文稿后 doc 到位 → 正文出现。
+  // 这里直接喂两个 doc 值验证渲染分支；「点历史 → setDoc」的仓库链路由 l1-core 的订阅测试覆盖。
+  const empty = api.LHDocView({ doc: null });
+  assert.equal(findNodes(empty, (n) => n.props && n.props['data-lh-empty-doc']).length, 1);
+
+  const loaded = api.LH_L1.makeDoc('# 历史稿\n\n历史段落。', { topic: '历史稿', words: 1200 });
+  const tree = api.LHDocView({ doc: loaded });
+  assert.equal(findNodes(tree, (n) => n.props && n.props['data-lh-empty-doc']).length, 0, '有稿后空状态应消失');
+  const words = texts(tree).join('|');
+  assert.match(words, /历史稿/);
+  assert.match(words, /历史段落/);
 });
 
 test('L2 预览：有文档时渲染标题、280px 大纲、正文块与分块徽标', () => {
@@ -584,6 +623,30 @@ test('主面板三态：auto ↔ form ↔ run（点按钮真的换视图）', ()
 
   for (const cleanup of effectCleanups.splice(0)) { try { cleanup(); } catch { /* noop */ } }
   api.LH_L1.clearDoc();
+});
+
+test('主面板：无稿点「切换工作台」也能进 L2（空状态 + 历史文稿），不是被弹回表单', () => {
+  api.LH_L1.clearDoc();
+  effectCleanups.length = 0;
+  const render = makeStatefulMainRenderer();
+
+  let tree = render();
+  assert.equal(tree.type, api.LHLanding, 'auto + 无稿 → 表单');
+
+  // 关键回归：以前这里会被 `if (LH_L1.getDoc())` 拦掉，点了等于没点。
+  tree.props.onSwitchWorkbench();
+  tree = render();
+  assert.equal(tree.type, api.LHDocView, '无稿也必须能进预览台');
+  assert.equal(tree.props.doc, null, '进来时确实没有 doc');
+  assert.ok(findNodes(tree, (n) => n.props && n.props['data-lh-empty-doc']).length === 1, '应渲染空状态卡片');
+  assert.match(texts(tree).join('|'), /历史文稿/, '左侧历史文稿列表必须可见');
+
+  // 从空工作台切回 L1 表单，一切照常。
+  tree.props.onOpenForm();
+  tree = render();
+  assert.equal(tree.type, api.LHLanding);
+
+  for (const cleanup of effectCleanups.splice(0)) { try { cleanup(); } catch { /* noop */ } }
 });
 
 test('主面板：没有初稿时是 L1 表单（不再是旧运行面板），有初稿时进预览台', () => {

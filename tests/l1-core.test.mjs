@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import { DRAFT_SCENARIOS, OP_SPEC } from '../lib/edit.mjs';
+import { DRAFT_SCENARIOS, DRAFT_TONES, OP_SPEC } from '../lib/edit.mjs';
 
 // 和发布完全相同的源码：构建时是原样拼接，这里也是原样 eval。
 const docSrc = readFileSync(new URL('../src/parts/10-doc-model.js', import.meta.url), 'utf8');
@@ -32,8 +32,28 @@ test('L1 场景码表与宿主 /draft 校验表完全一致', () => {
     }
   }
   assert.deepEqual(grouped.sort(), LH_L1.SCENARIOS.map((s) => s.code).sort());
-  assert.equal(LH_L1.TONES.length, 5);
+  assert.equal(LH_L1.TONES.length, 9);
   assert.deepEqual(LH_L1.MODELS.map((m) => m.code), ['deepseek', 'kimi']);
+});
+
+test('语气库：9 档，客户端与宿主同序同码同标签（扩到 v20 的 9 档）', () => {
+  const hostCodes = Object.keys(DRAFT_TONES);
+  const clientCodes = LH_L1.TONES.map((t) => t.code);
+  assert.deepEqual(clientCodes, hostCodes, '客户端语气表必须与宿主 DRAFT_TONES 完全一致（含顺序）');
+  assert.equal(clientCodes.length, 9);
+  // 新增的 4 档必须在；并且是用户点名的那几个代号。
+  for (const code of ['staid', 'positive', 'critical', 'viral']) {
+    assert.ok(clientCodes.includes(code), `缺少语气档：${code}`);
+  }
+  // 旧代号 official 已更名为 formal，不能两边各留一份。
+  assert.ok(!clientCodes.includes('official'));
+  assert.ok(clientCodes.includes('formal'));
+  // 标签也要一致（用户看到的下拉文案 = 提示词里的 toneSpec.label）。
+  for (const tone of LH_L1.TONES) {
+    assert.equal(tone.label, DRAFT_TONES[tone.code].label, `${tone.code} 标签不一致`);
+    assert.ok(String(DRAFT_TONES[tone.code].instruction || '').length >= 8, `${tone.code} 的指令不能为空`);
+  }
+  assert.equal(LH_L1.DEFAULT_TONE, 'plain');
 });
 
 test('配置：默认值 / 保存后读回 / 坏存档回落', () => {

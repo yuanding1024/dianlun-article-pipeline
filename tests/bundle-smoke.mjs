@@ -43,7 +43,7 @@ assert.ok(mod.__panel && typeof mod.__panel === 'object', 'exports.__panel 应�
 assert.match(source, /var LH_DOC = \(function/, '文档模型应被注入到 factory 作用域');
 assert.ok(mod.__v20 && mod.__v20.LH_L1, 'L1 核心应被注入并导出');
 assert.equal(mod.__v20.LH_L1.SCENARIOS.length, 30);
-assert.equal(mod.__v20.LH_L1.TONES.length, 5);
+assert.equal(mod.__v20.LH_L1.TONES.length, 9);
 assert.deepEqual(mod.__v20.LH_L1.MODELS.map((m) => m.code), ['deepseek', 'kimi']);
 assert.equal(typeof mod.__v20.LH_L1.fetchStatus, 'function');
 assert.equal(typeof mod.__v20.LH_L1.saveKeys, 'function');

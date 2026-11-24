@@ -23,7 +23,8 @@
 
 ## 2. 语气（5 档）
 
-`academic` 学术严谨 · `plain` 通俗易懂 · `official` 官方正式 · `humorous` 幽默风趣 · `emotional` 情感充沛。
+`staid` 中规中矩 · `academic` 学术严谨 · `plain` 通俗易懂 · `formal` 官方正式 · `emotional` 情感充沛 ·
+`positive` 积极向上 · `critical` 犀利深刻 · `viral` 活泼网感 · `humorous` 幽默风趣（**9 档**；v20 由 5 档扩至 9 档，`official` 更名 `formal`）。
 宿主 `DRAFT_TONES` 带每档的 instruction，`buildDraftMessages` 拼成「语气要求：…」。
 
 ## 3. 多模型 BYOK

@@ -626,11 +626,14 @@ function LHConsole(props) {
     }
   }
 
+  /**
+   * 切到 L2 预览台。
+   *
+   * v20 起**不再要求先有初稿**：用户即使没生成新文章，也可能只是进来翻「历史文稿」。
+   * 无稿时由 LHDocView 自己渲染空状态（左侧历史列表照常可用），所以这里不做任何拦截，
+   * 也不再往 note 里写「先生成一份」——那等于把「看历史」这个正当需求挡在门外。
+   */
   function switchWorkbench() {
-    if (!existing) {
-      setNote('当前还没有初稿，先生成一份再切到手术台。');
-      return;
-    }
     if (typeof props.onSwitchWorkbench === 'function') props.onSwitchWorkbench();
   }
 
@@ -847,7 +850,9 @@ function LHConsole(props) {
       style: L1S.ghost,
       type: 'button',
       onClick: switchWorkbench,
-      title: '在 L1 表单与 L2 手术台之间切换（没有初稿时留在表单）',
+      // 任何时候都可点：没有初稿也能进 L2 翻历史文稿（空状态由 LHDocView 兜）。
+      title: '切到预览台：有稿直接编辑，没稿也能翻左侧历史文稿',
+      'data-lh-switch': '1',
     }, '切换工作台')));
 
   kids.push(h('div', { style: L1S.row, key: 'row2' },

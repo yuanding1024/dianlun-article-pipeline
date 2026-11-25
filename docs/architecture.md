@@ -75,6 +75,19 @@ Mermaid 源码 4 张图（装载面 / 编排面 / 门禁面 / 修订回环）：
 
 **共同口径**：以上模块都**零第三方依赖**；除模型桥（仅在用户点生成/改写时把**当前段落或题目**发往用户配置的模型服务）外，**不主动外发网络请求**；项目数据面默认只读，**唯一客户端写面 = `/lunheng-doc` 写 `run/<id>/doc.json`**。写盘例外逐条写明：`lunheng_m_gate` 传 `report` 时写门报告（受可写范围围栏）；面板注册与诊断经 `writePanelStatus()` 写 `lunheng-panel-status.json`（不含项目内容）；监听器默认只标记。所有路径判定统一走 `lib/run-path-fence.mjs` 的**三层围栏**（词法 → 结构 → realpath 物理层），**新入口不得自写一套**（审计 §优化方向 2）。逐项信任边界与残余风险见 [`SECURITY.md`](../SECURITY.md)。
 
+## v20 阶段 12 增补（Diff 态局部微调）
+
+阶段 12 **没有新增 HTTP 面、没有改 diffChars 算法**，只在 Diff 态增加一份可编辑的 `draft`：
+
+| 关注点 | 落点 | 机制 |
+|---|---|---|
+| 合成文本 | `20-l1-core.js` 的 edit state | Diff 态新增 `draft`（接受写回真源）、`manual`、`draftHistory`；`streamEdit` done 初始化，`acceptEdit` 写 `draft ?? result` |
+| 片段偏移 | `10-doc-model.js` | 新增 `diffRuns`（复用 `diffChars`，补码点级 `oldStart/draftStart`）与 `applyDiffAction`（revive-del / drop-ins / replace-eq） |
+| 交互 | `40-doc-view.js` | 红字点击复活、绿字点击删除、白字点击就地 textarea、Diff 条「微调全文」兜底；红绿 span 有 `role=button` 与键盘可达 |
+| 撤销 | `20-l1-core.js` + 根节点 `Ctrl/Cmd+Z` | `draftHistory`（上限 20）独立于阶段 5 接受 undo；根节点先 `undoLastDraft()`，无微调再 `undoLast()` |
+| 重新改写 | Diff 条 + `begin()` | `manual=true` 时出现「重新改写（放弃微调）」；新流开始后内联提示「已放弃手动微调，应用新的 AI 改写」 |
+| 互斥 | `40-doc-view.js` | Diff 态禁用阶段 10 块级双击直改，避免 `manualEdit` 与 `draft` 互相覆盖 |
+
 ## v20 阶段 11 增补（人类风格润色）
 
 阶段 11 **没有新增任何 HTTP 面**，只在既有 `/lunheng-edit/edit` 的操作白名单里增加 `humanize`：

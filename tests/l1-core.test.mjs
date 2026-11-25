@@ -849,7 +849,116 @@ test('直改：写回会清掉该块残留的 diff，但不碰其它块的 diff/
   assert.equal(state.undo[a.id].length, 1);
 });
 
+// ── 阶段 12：Diff 态局部微调（draft）────────────────────────────────────────
 
+test('Diff 微调：draft 初始化、红字复活 / 绿字删除 / 白字替换、接受写回合成文本', async () => {
+  resetEdits();
+  const originalFetch = globalThis.fetch;
+  try {
+    const doc = LH_L1.makeDoc('# 标题\n\n甲乙丙。', { topic: '题目' });
+    LH_L1.setDoc(doc, { autosave: false });
+    const block = doc.blocks.find((b) => b.type === 'paragraph');
+
+    // 第一次 AI 改写：删掉「乙」。
+    globalThis.fetch = async () => sseResponse([
+      'event: start\ndata: {"provider":"echo"}\n\n',
+      'event: done\ndata: ' + JSON.stringify({ provider: 'echo', text: '甲丙。', ms: 5 }) + '\n\n',
+    ]);
+    await LH_L1.streamEdit(block.id, 'expand', block.text);
+    let st = LH_L1.getEditState(block.id);
+    assert.equal(st.state, 'diff');
+    assert.equal(st.result, '甲丙。');
+    assert.equal(st.draft, '甲丙。', 'Diff 态必须初始化 draft');
+    assert.equal(st.manual, false);
+
+    // 点红字：把「乙」复活回 draft。
+    let runs = LH_DOC.diffRuns(st.source, st.draft);
+    const delIndex = runs.findIndex((r) => r.type === 'del');
+    const revive = LH_L1.applyDiffClick(block.id, delIndex, 'revive-del');
+    assert.equal(revive.ok, true);
+    assert.equal(LH_L1.getEditState(block.id).draft, '甲乙丙。');
+
+    // Ctrl+Z 语义：先撤销 Diff 内手动微调，回到 AI 原稿（红字重新出现）。
+    const undraft = LH_L1.undoLastDraft();
+    assert.equal(undraft.ok, true);
+    assert.equal(LH_L1.getEditState(block.id).draft, '甲丙。');
+    assert.equal(LH_L1.getEditState(block.id).manual, false);
+    const reviveAgain = LH_L1.applyDiffClick(block.id, delIndex, 'revive-del');
+    assert.equal(reviveAgain.ok, true);
+    assert.equal(LH_L1.getEditState(block.id).draft, '甲乙丙。');
+
+    // 第二次 AI 改写：新增「X」；新流必须重置 draft/manual。
+    globalThis.fetch = async () => sseResponse([
+      'event: start\ndata: {"provider":"echo"}\n\n',
+      'event: done\ndata: ' + JSON.stringify({ provider: 'echo', text: '甲X乙丙。', ms: 5 }) + '\n\n',
+    ]);
+    await LH_L1.streamEdit(block.id, 'rewrite', block.text);
+    st = LH_L1.getEditState(block.id);
+    assert.equal(st.draft, '甲X乙丙。', '新改写必须丢掉上一轮手工 draft');
+    assert.equal(st.manual, false);
+
+    // 点绿字：删掉 AI 新增的「X」。
+    runs = LH_DOC.diffRuns(st.source, st.draft);
+    const insIndex = runs.findIndex((r) => r.type === 'ins');
+    const drop = LH_L1.applyDiffClick(block.id, insIndex, 'drop-ins');
+    assert.equal(drop.ok, true);
+    assert.equal(LH_L1.getEditState(block.id).draft, '甲乙丙。');
+
+    // 白字片段替换（UI 的就地 textarea 走同一入口）。
+    runs = LH_DOC.diffRuns(st.source, LH_L1.getEditState(block.id).draft);
+    const eqIndex = runs.findIndex((r) => r.type === 'eq');
+    const replace = LH_L1.applyDiffEdit(block.id, eqIndex, 'replace-eq', '甲乙丙！！');
+    assert.equal(replace.ok, true);
+    assert.equal(LH_L1.getEditState(block.id).draft, '甲乙丙！！');
+    assert.equal(LH_L1.getEditState(block.id).manual, true, '手动改过就必须标记 manual');
+
+    // 接受：写回的是 draft，不是 AI 的 result。
+    const accepted = LH_L1.acceptEdit(LH_L1.getState(), block.id);
+    assert.equal(accepted.ok, true);
+    LH_L1.setDoc(accepted.state.doc, { keepEdits: true });
+    LH_L1.setUndo(accepted.state.undo);
+    assert.equal(LH_L1.getDoc().blocks.find((b) => b.id === block.id).text, '甲乙丙！！');
+    assert.equal(LH_L1.getUndoStack(block.id)[0].to, '甲乙丙！！');
+    assert.equal(LH_L1.getUndoStack(block.id)[0].manual, true);
+    assert.equal(LH_L1.getEditState(block.id).state, 'idle');
+  } finally {
+    globalThis.fetch = originalFetch;
+    resetEdits();
+    LH_L1.clearDoc();
+  }
+});
+
+test('Diff 微调：非 Diff 态 setEditDraft / applyDiffEdit 如实失败', () => {
+  resetEdits();
+  assert.equal(LH_L1.setEditDraft('b1-2', 'x').ok, false);
+  assert.equal(LH_L1.setEditDraft('b1-2', 'x').reason, 'not-diff');
+  assert.equal(LH_L1.applyDiffEdit('b1-2', 0, 'revive-del').ok, false);
+  assert.equal(LH_L1.undoLastDraft().ok, false);
+  assert.equal(LH_L1.undoEditDraft('b1-2').reason, 'not-diff');
+  resetEdits();
+});
+
+test('Diff 微调：显式传入 state 的 undoLastDraft 只改该 state，不碰模块 store', () => {
+  resetEdits();
+  const state = {
+    doc: LH_L1.makeDoc('# 标题\n\n原文', { topic: '题目' }),
+    edits: {
+      'b1-2': {
+        blockId: 'b1-2', state: 'diff', source: '原文', result: '新文',
+        draft: '新文加笔', manual: true,
+        draftHistory: [{ text: '新文', ts: 1 }],
+      },
+    },
+    undo: {},
+  };
+  const r = LH_L1.undoLastDraft(state);
+  assert.equal(r.ok, true);
+  assert.equal(state.edits['b1-2'].draft, '新文');
+  assert.equal(state.edits['b1-2'].manual, false);
+  assert.deepEqual(state.edits['b1-2'].draftHistory, []);
+  assert.equal(LH_L1.getEditState('b1-2').state, 'idle', '模块 store 不应被显式 state 的操作污染');
+  resetEdits();
+});
 
 test('projectId：秒级精度，同一秒内连续调用顺延 1 秒，时钟回拨也保持单调', () => {
   // 用一个远期固定时间，避免与其它用例共享的单调游标互相干扰。

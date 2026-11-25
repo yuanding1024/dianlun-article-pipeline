@@ -474,6 +474,84 @@ var LH_DOC = (function () {
     return { added: added, removed: removed };
   }
 
+  // ── 阶段 12：可交互 Diff 的片段与局部操作 ───────────────────────────────────
+  // 不改变 diffChars 的返回形状（已有调用方依赖 {type,text}），只在其上补偏移：
+  //   oldStart/oldEnd   = 该片段在原文里的码点区间（del/eq 有效）
+  //   draftStart/draftEnd = 该片段在当前合成文本里的码点区间（ins/eq 有效；del 是插入点）
+  // 全部用 Array.from 的码点口径，避免 emoji / 代理对把位置算错。
+  function diffRuns(oldText, newText) {
+    var ops = diffChars(oldText, newText);
+    var out = [];
+    var oldPos = 0;
+    var draftPos = 0;
+    for (var i = 0; i < ops.length; i++) {
+      var op = ops[i];
+      var len = Array.from(op.text).length;
+      var run = {
+        type: op.type,
+        text: op.text,
+        oldStart: oldPos,
+        oldEnd: oldPos,
+        draftStart: draftPos,
+        draftEnd: draftPos,
+      };
+      if (op.type === 'eq') {
+        run.oldEnd = oldPos + len;
+        run.draftEnd = draftPos + len;
+        oldPos += len;
+        draftPos += len;
+      } else if (op.type === 'del') {
+        run.oldEnd = oldPos + len;
+        oldPos += len;
+      } else {
+        run.draftEnd = draftPos + len;
+        draftPos += len;
+      }
+      out.push(run);
+    }
+    return out;
+  }
+
+  /**
+   * 对「原文 → 当前合成文本」的 Diff 做一次局部操作（纯函数，不碰任何 store）：
+   *   · revive-del：把被 AI 删掉的片段插回合成文本（点红字复活）；
+   *   · drop-ins：把 AI 新增的片段从合成文本里删掉（点绿字删除）；
+   *   · replace-eq：用 payload 替换一段未改动文字（点白字就地编辑/补字）。
+   * 返回 { ok, draft, changed, reason? }。索引来自**当前** draft 重算出的 diffRuns，
+   * 所以调用方必须在每次操作后重新渲染/重新取 runs。
+   */
+  function applyDiffAction(oldText, draft, index, action, payload) {
+    var source = String(oldText == null ? '' : oldText);
+    var current = String(draft == null ? '' : draft);
+    var runs = diffRuns(source, current);
+    var i = Number(index);
+    if (!Number.isInteger(i) || i < 0 || i >= runs.length) {
+      return { ok: false, reason: 'bad-index', draft: current };
+    }
+    var run = runs[i];
+    var chars = Array.from(current);
+    var next = null;
+    if (action === 'revive-del') {
+      if (run.type !== 'del') return { ok: false, reason: 'not-del', draft: current };
+      next = chars.slice(0, run.draftStart)
+        .concat(Array.from(run.text), chars.slice(run.draftStart))
+        .join('');
+    } else if (action === 'drop-ins') {
+      if (run.type !== 'ins') return { ok: false, reason: 'not-ins', draft: current };
+      var target = chars.slice(run.draftStart, run.draftEnd).join('');
+      if (target !== run.text) return { ok: false, reason: 'stale', draft: current };
+      next = chars.slice(0, run.draftStart).concat(chars.slice(run.draftEnd)).join('');
+    } else if (action === 'replace-eq') {
+      if (run.type !== 'eq') return { ok: false, reason: 'not-eq', draft: current };
+      next = chars.slice(0, run.draftStart)
+        .concat(Array.from(String(payload == null ? '' : payload)), chars.slice(run.draftEnd))
+        .join('');
+    } else {
+      return { ok: false, reason: 'bad-action', draft: current };
+    }
+    return { ok: true, draft: next, changed: next !== current, run: run };
+  }
+
   // ── 编辑操作（不可变：返回新 doc，原 doc 不动）────────────────────────────────
 
   function applyBlockEdit(doc, blockId, newText, meta) {
@@ -565,6 +643,8 @@ var LH_DOC = (function () {
     docStats: docStats,
     diffChars: diffChars,
     diffStats: diffStats,
+    diffRuns: diffRuns,
+    applyDiffAction: applyDiffAction,
     applyBlockEdit: applyBlockEdit,
     findBlock: findBlock,
     findBlockIndex: findBlockIndex,

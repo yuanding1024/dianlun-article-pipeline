@@ -190,6 +190,53 @@ test('diff：相同文本返回单个 eq，空文本返回空数组', () => {
   assert.deepEqual(LH_DOC.diffChars('', ''), []);
 });
 
+test('diffRuns：红/绿/白片段带原文与合成文本的码点偏移', () => {
+  const deleted = LH_DOC.diffRuns('ABC', 'AC');
+  assert.deepEqual(deleted.map((r) => [r.type, r.text, r.oldStart, r.oldEnd, r.draftStart, r.draftEnd]), [
+    ['eq', 'A', 0, 1, 0, 1],
+    ['del', 'B', 1, 2, 1, 1],
+    ['eq', 'C', 2, 3, 1, 2],
+  ]);
+
+  const inserted = LH_DOC.diffRuns('ABC', 'ABXC');
+  assert.deepEqual(inserted.map((r) => [r.type, r.text, r.draftStart, r.draftEnd]), [
+    ['eq', 'AB', 0, 2],
+    ['ins', 'X', 2, 3],
+    ['eq', 'C', 3, 4],
+  ]);
+
+  // 码点口径：emoji 记 1，不按 UTF-16 的 2 计，否则插入/删除位置会错。
+  const emoji = LH_DOC.diffRuns('A😀B', 'AB');
+  const del = emoji.find((r) => r.type === 'del');
+  assert.equal(del.text, '😀');
+  assert.equal(del.oldStart, 1);
+  assert.equal(del.oldEnd, 2);
+  assert.equal(del.draftStart, 1);
+});
+
+test('applyDiffAction：红字复活 / 绿字删除 / 白字替换，索引越界与错型都拒绝', () => {
+  const revive = LH_DOC.applyDiffAction('ABC', 'AC', 1, 'revive-del');
+  assert.equal(revive.ok, true);
+  assert.equal(revive.draft, 'ABC');
+  assert.equal(revive.changed, true);
+
+  const insDiff = LH_DOC.diffRuns('ABC', 'ABXC');
+  const insIndex = insDiff.findIndex((r) => r.type === 'ins');
+  const drop = LH_DOC.applyDiffAction('ABC', 'ABXC', insIndex, 'drop-ins');
+  assert.equal(drop.ok, true);
+  assert.equal(drop.draft, 'ABC');
+
+  const eqIndex = LH_DOC.diffRuns('ABC', 'ABXC').findIndex((r) => r.type === 'eq');
+  const replace = LH_DOC.applyDiffAction('ABC', 'ABXC', eqIndex, 'replace-eq', 'A!');
+  assert.equal(replace.ok, true);
+  assert.equal(replace.draft, 'A!XC');
+
+  assert.equal(LH_DOC.applyDiffAction('ABC', 'AC', 99, 'revive-del').reason, 'bad-index');
+  assert.equal(LH_DOC.applyDiffAction('ABC', 'AC', 0, 'drop-ins').reason, 'not-ins');
+  assert.equal(LH_DOC.applyDiffAction('ABC', 'AC', 1, 'replace-eq', 'x').reason, 'not-eq');
+  assert.equal(LH_DOC.applyDiffAction('ABC', 'AC', 1, 'nope').reason, 'bad-action');
+});
+
 test('编辑：rev 递增、历史入栈、只改目标块', () => {
   const doc = LH_DOC.createDoc(minimal);
   const target = doc.blocks.find((b) => b.type === 'paragraph');

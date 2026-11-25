@@ -588,13 +588,15 @@ test('L2 diff：红删/绿增，拒绝丢弃、接受写回，撤销按钮与 Ct
     let words = texts(tree).join('|');
     assert.match(words, /接受/);
     assert.match(words, /拒绝/);
-    assert.match(words, /接受后写回正文/);
+    assert.match(words, /接受写回最终合成文本/);
     assert.match(words, /\+\d+ \/ −\d+ 字/);
 
-    const dels = findNodes(tree, (n) => n.type === 'span' && n.props.title === '删除');
-    const inss = findNodes(tree, (n) => n.type === 'span' && n.props.title === '新增');
+    const dels = findNodes(tree, (n) => n.props && n.props['data-lh-diff-del'] !== undefined);
+    const inss = findNodes(tree, (n) => n.props && n.props['data-lh-diff-ins'] !== undefined);
     assert.ok(dels.length >= 1, '应渲染删除段');
     assert.ok(inss.length >= 1, '应渲染新增段');
+    assert.equal(typeof dels[0].props.onClick, 'function', '红字应支持点击复活');
+    assert.equal(typeof inss[0].props.onClick, 'function', '绿字应支持点击删除');
 
     // 拒绝：只清 diff，doc 不动。
     let reject = findNodes(tree, (n) => n.type === 'button' && textOf(n) === '拒绝')[0];
@@ -638,6 +640,149 @@ test('L2 diff：红删/绿增，拒绝丢弃、接受写回，撤销按钮与 Ct
     assert.equal(prevented, 1, 'Ctrl+Z 应 preventDefault');
     assert.equal(api.LH_L1.getDoc().blocks.find((b) => b.id === block.id).text, '今天是好天气');
     assert.equal(api.LH_L1.getUndoStack(block.id).length, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    api.LH_L1.resetAllEdits();
+    api.LH_L1.clearDoc();
+  }
+});
+
+test('L2 Diff 微调：红字复活 / 绿字删除 / 放弃微调内联提示 / 接受写回 draft', async () => {
+  api.LH_L1.clearDoc();
+  api.LH_L1.resetAllEdits();
+  const doc = api.LH_L1.makeDoc('# 标题\n\n甲乙丙。', { topic: '题目' });
+  const block = doc.blocks.find((b) => b.type === 'paragraph');
+  api.LH_L1.setDoc(doc, { autosave: false });
+
+  const originalFetch = globalThis.fetch;
+  const streamOnce = async (text) => {
+    globalThis.fetch = async () => sseResponse([
+      'event: start\ndata: {"provider":"echo"}\n\n',
+      'event: done\ndata: ' + JSON.stringify({ provider: 'echo', text, ms: 8 }) + '\n\n',
+    ]);
+    await api.LH_L1.streamEdit(block.id, 'expand', block.text);
+  };
+  try {
+    await streamOnce('甲丙。');
+    const render = makeStatefulBlockRenderer(block);
+    let tree = render();
+
+    // 红字：点击把被删的「乙」复活。
+    let del = findNodes(tree, (n) => n.props && n.props['data-lh-diff-del'] !== undefined)[0];
+    assert.ok(del, '应渲染可点击的红字');
+    assert.equal(del.props.title, '点击恢复这段被 AI 删除的文字');
+    del.props.onClick({ detail: 1, stopPropagation() {}, preventDefault() {} });
+    tree = render();
+    assert.equal(api.LH_L1.getEditState(block.id).draft, '甲乙丙。');
+    assert.equal(findNodes(tree, (n) => n.props && n.props['data-lh-diff-del'] !== undefined).length, 0, '复活后红字应变白字');
+
+    // 根节点 Ctrl+Z 优先撤销 Diff 内手动微调（不是“撤销接受”）。
+    const view = api.LHDocView({ doc });
+    const root = findNodes(view, (n) => n.props && typeof n.props.onKeyDown === 'function')[0];
+    assert.ok(root, '预览台根节点应挂 keydown');
+    root.props.onKeyDown({ ctrlKey: true, shiftKey: false, key: 'z', preventDefault() {} });
+    assert.equal(api.LH_L1.getEditState(block.id).draft, '甲丙。', 'Ctrl+Z 应把红字复活撤回');
+    tree = render();
+    del = findNodes(tree, (n) => n.props && n.props['data-lh-diff-del'] !== undefined)[0];
+    assert.ok(del, '撤销后红字重新出现');
+    del.props.onClick({ detail: 1, stopPropagation() {}, preventDefault() {} });
+    tree = render();
+    assert.equal(api.LH_L1.getEditState(block.id).draft, '甲乙丙。');
+
+    // 手动微调后出现「重新改写（放弃微调）」，点击后给内联提示（不弹窗）。
+    const discard = findNodes(tree, (n) => n.props && n.props['data-lh-discard-manual'])[0];
+    assert.ok(discard, 'manual=true 时应出现放弃微调入口');
+    const originalStream = api.LH_L1.streamEdit;
+    let rewriteCalls = 0;
+    api.LH_L1.streamEdit = function () { rewriteCalls += 1; return Promise.resolve(); };
+    try {
+      discard.props.onClick();
+    } finally {
+      api.LH_L1.streamEdit = originalStream;
+    }
+    assert.equal(rewriteCalls, 1);
+    tree = render();
+    assert.match(texts(tree).join('|'), /已放弃手动微调，应用新的 AI 改写/);
+
+    // 接受：写回的是手工合成后的 draft。
+    let accept = findNodes(tree, (n) => n.type === 'button' && textOf(n) === '接受')[0];
+    accept.props.onClick();
+    assert.equal(api.LH_L1.getDoc().blocks.find((b) => b.id === block.id).text, '甲乙丙。');
+    assert.equal(api.LH_L1.getEditState(block.id).state, 'idle');
+
+    // 绿字：AI 新增「X」，点击把它删掉。
+    await streamOnce('甲X乙丙。');
+    tree = render();
+    let ins = findNodes(tree, (n) => n.props && n.props['data-lh-diff-ins'] !== undefined)[0];
+    assert.ok(ins, '应渲染可点击的绿字');
+    assert.equal(ins.props.title, '点击删除这段 AI 新增的文字');
+    ins.props.onClick({ detail: 1, stopPropagation() {}, preventDefault() {} });
+    tree = render();
+    assert.equal(api.LH_L1.getEditState(block.id).draft, '甲乙丙。');
+    accept = findNodes(tree, (n) => n.type === 'button' && textOf(n) === '接受')[0];
+    accept.props.onClick();
+    assert.equal(api.LH_L1.getDoc().blocks.find((b) => b.id === block.id).text, '甲乙丙。');
+  } finally {
+    globalThis.fetch = originalFetch;
+    api.LH_L1.resetAllEdits();
+    api.LH_L1.clearDoc();
+  }
+});
+
+test('L2 Diff 微调：白字就地 textarea + 微调全文兜底 + 接受合成文本', async () => {
+  api.LH_L1.clearDoc();
+  api.LH_L1.resetAllEdits();
+  const doc = api.LH_L1.makeDoc('# 标题\n\n甲乙丙。', { topic: '题目' });
+  const block = doc.blocks.find((b) => b.type === 'paragraph');
+  api.LH_L1.setDoc(doc, { autosave: false });
+
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => sseResponse([
+      'event: start\ndata: {"provider":"echo"}\n\n',
+      'event: done\ndata: ' + JSON.stringify({ provider: 'echo', text: '甲X乙丙。', ms: 8 }) + '\n\n',
+    ]);
+    await api.LH_L1.streamEdit(block.id, 'expand', block.text);
+
+    const render = makeStatefulBlockRenderer(block);
+    let tree = render();
+    const eqs = findNodes(tree, (n) => n.props && n.props['data-lh-diff-eq'] !== undefined);
+    assert.ok(eqs.length >= 1, '应渲染可点击的白字');
+    const firstEqText = textOf(eqs[0]);
+    eqs[0].props.onClick({ detail: 1, stopPropagation() {}, preventDefault() {} });
+    tree = render();
+
+    let inline = findNodes(tree, (n) => n.props && n.props['data-lh-diff-eq-input'] !== undefined)[0];
+    assert.ok(inline, '白字点击后应就地变成 textarea');
+    assert.equal(inline.type, 'textarea');
+    assert.equal(inline.props.value, firstEqText);
+    inline.props.onChange({ target: { value: firstEqText + 'A' } });
+    tree = render();
+    inline = findNodes(tree, (n) => n.props && n.props['data-lh-diff-eq-input'] !== undefined)[0];
+    inline.props.onBlur();
+    tree = render();
+    assert.equal(api.LH_L1.getEditState(block.id).draft, firstEqText + 'AX乙丙。');
+
+    // 微调全文兜底：任意补字，失焦应用到 draft。
+    const fullBtn = findNodes(tree, (n) => n.type === 'button' && textOf(n) === '微调全文')[0];
+    assert.ok(fullBtn, '应有微调全文入口');
+    fullBtn.props.onClick();
+    tree = render();
+    let full = findNodes(tree, (n) => n.props && n.props['data-lh-full-edit-input'] !== undefined)[0];
+    assert.ok(full, '应展开全文 textarea');
+    assert.equal(full.props.value, firstEqText + 'AX乙丙。');
+    full.props.onChange({ target: { value: '最终合成文本' } });
+    tree = render();
+    full = findNodes(tree, (n) => n.props && n.props['data-lh-full-edit-input'] !== undefined)[0];
+    full.props.onBlur();
+    tree = render();
+    assert.equal(api.LH_L1.getEditState(block.id).draft, '最终合成文本');
+
+    // 接受写回最终合成文本。
+    const accept = findNodes(tree, (n) => n.type === 'button' && textOf(n) === '接受')[0];
+    accept.props.onClick();
+    assert.equal(api.LH_L1.getDoc().blocks.find((b) => b.id === block.id).text, '最终合成文本');
+    assert.equal(api.LH_L1.getUndoStack(block.id)[0].to, '最终合成文本');
   } finally {
     globalThis.fetch = originalFetch;
     api.LH_L1.resetAllEdits();

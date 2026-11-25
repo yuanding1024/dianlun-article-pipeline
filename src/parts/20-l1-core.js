@@ -816,6 +816,8 @@ var LH_L1 = (function () {
   // 阶段 5：按块保存「接受写回」前的旧文本快照；每块上限 UNDO_LIMIT。
   var undoStacks = Object.create(null);
   var UNDO_LIMIT = 20;
+  // Diff 内手动微调的撤销栈上限；与接受改写共用 20 步的体感。
+  var DRAFT_UNDO_LIMIT = 20;
 
   function emptyEditState(blockId) {
     return {
@@ -824,6 +826,11 @@ var LH_L1 = (function () {
       op: null,
       source: '',
       result: '',
+      // 阶段 12：用户可在 Diff 态手工修剪/补充，接受写回这一份；result 保留 AI 原稿。
+      draft: '',
+      manual: false,
+      // 阶段 12：Diff 内手动微调的撤销栈（{text, ts}），与“接受改写”的 undo 栈分开。
+      draftHistory: [],
       error: null,
       code: null,
       requestId: null,
@@ -876,6 +883,104 @@ var LH_L1 = (function () {
   }
 
   /**
+   * 阶段 12：Diff 态的「当前合成文本」唯一写入口。
+   * 只允许在 DIFF 态修改；manual 用 draft !== result 派生，用户把文本改回 AI 原稿即自动归零。
+   * 返回 { ok, changed, state }；不接受在途/错误/空闲态的写入。
+   */
+  function setEditDraft(blockId, nextText) {
+    var id = String(blockId == null ? '' : blockId);
+    var st = editStates[id];
+    if (!st || st.state !== EDIT_STATE.DIFF) {
+      return { ok: false, reason: 'not-diff', message: '当前块不在 Diff 态', state: st || emptyEditState(id) };
+    }
+    var current = st.draft != null ? st.draft : st.result;
+    var text = String(nextText == null ? '' : nextText);
+    if (text === current) return { ok: true, changed: false, state: st };
+    var history = (st.draftHistory || []).concat([{ text: current, ts: Date.now() }]);
+    if (history.length > DRAFT_UNDO_LIMIT) history = history.slice(history.length - DRAFT_UNDO_LIMIT);
+    var next = setEdit(id, {
+      draft: text,
+      manual: text !== st.result,
+      draftHistory: history,
+    });
+    return { ok: true, changed: true, state: next };
+  }
+
+  /** 阶段 12：撤销该块最近一次 Diff 内手动微调（点红/绿/白字或全文编辑都算）。 */
+  function undoEditDraft(blockId) {
+    var id = String(blockId == null ? '' : blockId);
+    var st = editStates[id];
+    if (!st || st.state !== EDIT_STATE.DIFF) {
+      return { ok: false, reason: 'not-diff', state: st || emptyEditState(id) };
+    }
+    var history = st.draftHistory || [];
+    if (!history.length) return { ok: false, reason: 'empty', state: st };
+    var snapshot = history[history.length - 1];
+    var nextDraft = snapshot && snapshot.text != null ? String(snapshot.text) : '';
+    var next = setEdit(id, {
+      draft: nextDraft,
+      manual: nextDraft !== st.result,
+      draftHistory: history.slice(0, history.length - 1),
+    });
+    return { ok: true, changed: true, state: next, snapshot: snapshot, blockId: id };
+  }
+
+  /**
+   * 跨块撤销最近一次 Diff 手动微调：取各块 draftHistory 栈顶 ts 最新者。
+   * 根节点 Ctrl/Cmd+Z 先走这里，没有可撤销的微调才回落到阶段 5 的 undoLast。
+   */
+  function undoLastDraft(state) {
+    var s = ensureSession(state);
+    var edits = s.edits || {};
+    var bestId = null;
+    var bestTs = -Infinity;
+    for (var key in edits) {
+      if (!Object.prototype.hasOwnProperty.call(edits, key)) continue;
+      var st = edits[key];
+      if (!st || st.state !== EDIT_STATE.DIFF) continue;
+      var history = st.draftHistory || [];
+      if (!history.length) continue;
+      var ts = Number(history[history.length - 1].ts);
+      if (!Number.isFinite(ts)) ts = 0;
+      if (ts >= bestTs) { bestTs = ts; bestId = key; }
+    }
+    if (!bestId) return { ok: false, reason: 'empty', state: s };
+    if (s.edits === editStates) return undoEditDraft(bestId);
+    // 兼容显式传入的 state（测试/旧调用）：在它自己的 edits 上弹栈，不碰模块 store。
+    var target = s.edits[bestId];
+    var stack = target.draftHistory || [];
+    var snapshot = stack[stack.length - 1];
+    var prevDraft = snapshot && snapshot.text != null ? String(snapshot.text) : '';
+    target.draft = prevDraft;
+    target.manual = prevDraft !== target.result;
+    target.draftHistory = stack.slice(0, stack.length - 1);
+    return { ok: true, changed: true, state: s, snapshot: snapshot, blockId: bestId };
+  }
+
+  /**
+   * 阶段 12：红/绿/白字的局部操作。UI 只传「当前渲染里的片段索引 + 动作」，
+   * 由这里用**当前 draft** 重算 diffRuns，避免索引与文本错位。
+   * 动作：revive-del / drop-ins / replace-eq（payload 为新片段文本）。
+   */
+  function applyDiffEdit(blockId, index, action, payload) {
+    var id = String(blockId == null ? '' : blockId);
+    var st = editStates[id];
+    if (!st || st.state !== EDIT_STATE.DIFF) {
+      return { ok: false, reason: 'not-diff', message: '当前块不在 Diff 态', state: st || emptyEditState(id) };
+    }
+    var current = st.draft != null ? st.draft : st.result;
+    var res = LH_DOC.applyDiffAction(st.source || '', current, index, action, payload);
+    if (!res.ok) return { ok: false, reason: res.reason, message: '微调操作失败：' + res.reason, state: st };
+    if (!res.changed) return { ok: true, changed: false, state: st };
+    return setEditDraft(id, res.draft);
+  }
+
+  /** 红/绿点击的语义化别名（P1）。 */
+  function applyDiffClick(blockId, index, action) {
+    return applyDiffEdit(blockId, index, action);
+  }
+
+  /**
    * 一块的流式改写。返回 Promise：
    *   · 正常走完（start → delta* → done）resolve；
    *   · 参数非法 / HTTP 失败 / 网络失败 reject——**错误同时写进该块状态**，UI 看状态即可；
@@ -917,6 +1022,9 @@ var LH_L1 = (function () {
       op: spec.op,
       source: source,
       result: '',
+      draft: '',
+      manual: false,
+      draftHistory: [],
       error: null,
       code: null,
       requestId: null,
@@ -973,6 +1081,9 @@ var LH_L1 = (function () {
         setEdit(id, {
           state: EDIT_STATE.DIFF,
           result: result,
+          draft: result,
+          manual: false,
+          draftHistory: [],
           ms: data && data.ms != null ? data.ms : Date.now() - startedAt,
           provider: (data && data.provider) || cur.provider,
           requestId: (data && data.requestId) || cur.requestId,
@@ -1073,7 +1184,8 @@ var LH_L1 = (function () {
     if (idx < 0) return { ok: false, reason: 'no-block', message: '找不到块 ' + id, state: state };
 
     var block = state.doc.blocks[idx];
-    var next = LH_DOC.applyBlockEdit(state.doc, id, edit.result, { op: edit.op || 'rewrite', src: 'model' });
+    var finalText = edit.draft != null ? edit.draft : edit.result;
+    var next = LH_DOC.applyBlockEdit(state.doc, id, finalText, { op: edit.op || 'rewrite', src: 'model' });
     var changed = next !== state.doc;
     if (changed) {
       var stack = (state.undo[id] || []).concat([{
@@ -1081,7 +1193,8 @@ var LH_L1 = (function () {
         ts: Date.now(),
         op: edit.op || 'rewrite',
         from: block.text,
-        to: edit.result,
+        to: finalText,
+        manual: !!edit.manual,
       }]);
       if (stack.length > UNDO_LIMIT) stack = stack.slice(stack.length - UNDO_LIMIT);
       state.undo[id] = stack;
@@ -1305,6 +1418,13 @@ var LH_L1 = (function () {
     getEditState: getEditState,
     subscribeEdits: subscribeEdits,
     streamEdit: streamEdit,
+    // 阶段 12：Diff 态局部微调（draft 是接受写回的唯一真源）
+    setEditDraft: setEditDraft,
+    applyDiffEdit: applyDiffEdit,
+    applyDiffClick: applyDiffClick,
+    undoEditDraft: undoEditDraft,
+    undoLastDraft: undoLastDraft,
+    DRAFT_UNDO_LIMIT: DRAFT_UNDO_LIMIT,
     cancelEdit: cancelEdit,
     resetEdit: resetEdit,
     rejectEdit: rejectEdit,

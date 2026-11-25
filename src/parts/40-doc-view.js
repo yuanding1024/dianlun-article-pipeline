@@ -651,6 +651,51 @@ function applySessionResult(res) {
 DS.toolsHidden = Object.assign({}, DS.tools, { opacity: 0, visibility: 'hidden', pointerEvents: 'none' });
 // 导出菜单同一套：收起时仍占位（不引起工具条跳动），但完全不可点、不可聚焦。
 DS.exportListHidden = Object.assign({}, DS.exportList, { opacity: 0, visibility: 'hidden', pointerEvents: 'none' });
+// 阶段 12：红/绿/白字都是可交互片段。红绿保留原 diff 样式，只加指针与键盘焦点。
+DS.diffDelClick = Object.assign({}, DS.del, { cursor: 'pointer', outline: 'none' });
+DS.diffInsClick = Object.assign({}, DS.ins, { cursor: 'pointer', outline: 'none' });
+DS.diffEqClick = { cursor: 'text', outline: 'none', borderRadius: '2px' };
+// 白字就地编辑：保持行内尺寸，不把段落撑成大表单。
+DS.diffInlineEdit = {
+  width: '100%',
+  boxSizing: 'border-box',
+  margin: '2px 0',
+  padding: '1px 4px',
+  border: '1px solid ' + T('--dsw-alias-brand-primary', '#4f6ef7'),
+  borderRadius: '4px',
+  background: T('--dsw-alias-bg-layer-2', '#f7fafc'),
+  color: T('--dsw-alias-label-primary', '#1a202c'),
+  fontFamily: 'inherit',
+  fontSize: 'inherit',
+  lineHeight: 'inherit',
+  resize: 'vertical',
+  outline: 'none',
+};
+DS.fullEditBox = {
+  display: 'flex',
+  flexDirection: 'column',
+  gap: '4px',
+  margin: '2px 0 12px',
+  padding: '8px 10px',
+  borderRadius: '7px',
+  border: '0.5px solid ' + T('--dsw-alias-border-l1', '#e4e7ec'),
+  background: T('--dsw-alias-bg-layer-2', '#f7fafc'),
+};
+DS.fullEditArea = {
+  width: '100%',
+  minHeight: '88px',
+  boxSizing: 'border-box',
+  padding: '6px 8px',
+  border: '0.5px solid ' + T('--dsw-alias-border-l2', '#cbd5e0'),
+  borderRadius: '6px',
+  background: T('--dsw-alias-bg-layer-1', '#ffffff'),
+  color: T('--dsw-alias-label-primary', '#1a202c'),
+  fontFamily: 'inherit',
+  fontSize: '13px',
+  lineHeight: 1.8,
+  resize: 'vertical',
+  outline: 'none',
+};
 
 // 阶段 7：50-export.js 里才是导出能力真源，但 part 40 先求值、且冒烟测试可能只加载到 40。
 // 这里留一份**同口径**兜底，让「没有导出模块」的构建至少还有一个不崩的菜单；
@@ -1146,6 +1191,8 @@ function LHDocView(props) {
     var mod = e.ctrlKey || e.metaKey;
     if (mod && !e.shiftKey && (e.key === 'z' || e.key === 'Z')) {
       if (typeof e.preventDefault === 'function') e.preventDefault();
+      // 阶段 12：先撤销 Diff 内最近一次手动微调；没有再回落到“接受改写”的撤销栈。
+      if (LH_L1.undoLastDraft && LH_L1.undoLastDraft().ok) return;
       handleUndoLast();
     }
   }
@@ -1504,6 +1551,25 @@ function LHBlock(props) {
   var draftRef = react.useRef(block.text || '');
   var finishingRef = react.useRef(false);
 
+  // 阶段 12：Diff 态的两层手工编辑。
+  //   whiteEdit：点白字 → 该片段原地换成受控 textarea；提交时按片段偏移替换 draft。
+  //   fullEdit：兜底全文 textarea，失焦/Ctrl+Enter 应用到 draft。
+  var whiteEditPair = react.useState(null);
+  var whiteEdit = whiteEditPair[0];
+  var setWhiteEdit = whiteEditPair[1];
+  var whiteTextPair = react.useState('');
+  var whiteText = whiteTextPair[0];
+  var setWhiteText = whiteTextPair[1];
+  var whiteRef = react.useRef('');
+  var whiteFinishingRef = react.useRef(false);
+  var fullEditPair = react.useState(false);
+  var fullEditOpen = fullEditPair[0];
+  var setFullEditOpen = fullEditPair[1];
+  var fullTextPair = react.useState('');
+  var fullText = fullTextPair[0];
+  var setFullText = fullTextPair[1];
+  var fullRef = react.useRef('');
+
   var edit = LH_L1.getEditState(block.id);
   var busy = edit.state === LH_L1.EDIT_STATE.REQUESTING || edit.state === LH_L1.EDIT_STATE.STREAMING;
   var toolsVisible = lhToolsVisible(busy, hovered, focused);
@@ -1512,14 +1578,27 @@ function LHBlock(props) {
   var showTools = edit.state === LH_L1.EDIT_STATE.IDLE || busy;
 
   function begin(op) {
+    var prev = LH_L1.getEditState(block.id);
+    var prevDraft = prev && prev.draft != null ? prev.draft : (prev && prev.result) || '';
+    // 阶段 12：如果用户正在片段/全文编辑，尚未提交的文字也算「手动微调」，同样要提示。
+    var hadManual = !!(prev && prev.state === LH_L1.EDIT_STATE.DIFF && prev.manual)
+      || !!(fullEditOpen && String(fullRef.current) !== String(prevDraft))
+      || !!(whiteEdit && String(whiteRef.current) !== whiteEdit.original);
+    setWhiteEdit(null);
+    setFullEditOpen(false);
     setHint(null);
     // 失败已经落在块状态（error）里，这里只吞掉 Promise，避免浏览器控制台刷未处理拒绝。
     var p = LH_L1.streamEdit(block.id, op, block.text || '');
     if (p && typeof p.catch === 'function') p.catch(function () { /* noop */ });
+    if (hadManual) setHint('已放弃手动微调，应用新的 AI 改写');
   }
 
-  /** 双击进入编辑：流式改写中不允许（避免模型结果和用户输入同时改同一块）。 */
+  /** 双击进入编辑：流式改写中/对比态不允许（避免模型结果、Diff 草稿和块内直改互相打架）。 */
   function beginDirectEdit() {
+    if (edit.state === LH_L1.EDIT_STATE.DIFF) {
+      setHint('当前处于对比状态，请先接受或拒绝');
+      return;
+    }
     if (busy) {
       setHint('正在改写，请等这一块完成后再直接编辑');
       return;
@@ -1570,13 +1649,174 @@ function LHBlock(props) {
     if (typeof e.stopPropagation === 'function') e.stopPropagation();
   }
 
+  // ── 阶段 12：Diff 态局部微调 ─────────────────────────────────────────────
+
+  function currentDraftText() {
+    var st = LH_L1.getEditState(block.id);
+    if (!st) return '';
+    return st.draft != null ? st.draft : (st.result || '');
+  }
+
+  function stopDiffEvent(e) {
+    if (!e) return;
+    if (typeof e.stopPropagation === 'function') e.stopPropagation();
+    if (typeof e.preventDefault === 'function') e.preventDefault();
+  }
+
+  /** 红字/绿字点击后原 DOM 节点可能被 Diff 重算替换掉；把焦点拉回块容器，Ctrl+Z 才有落点。 */
+  function focusBlock() {
+    try {
+      if (typeof document === 'undefined' || !document) return;
+      var el = document.getElementById('lh-blk-' + block.id);
+      if (el && typeof el.focus === 'function') el.focus();
+    } catch { /* noop */ }
+  }
+
+  function clickDiffRun(index, action, e) {
+    // 双击会先后触发两次 click：第二次 detail=2 直接忽略，避免复活/删除被执行两遍。
+    if (e && e.detail > 1) return;
+    stopDiffEvent(e);
+    if (whiteEdit || fullEditOpen) return; // 正在手工编辑时先完成当前编辑
+    setHint(null);
+    var res = LH_L1.applyDiffClick(block.id, index, action);
+    if (!res.ok) setHint(res.message || '微调失败');
+    else if (res.changed) focusBlock();
+  }
+
+  function onDiffKeyDown(index, action) {
+    return function (e) {
+      if (!e) return;
+      if (e.key === 'Enter' || e.key === ' ') {
+        stopDiffEvent(e);
+        clickDiffRun(index, action, null);
+      }
+    };
+  }
+
+  function beginWhiteEdit(index, run) {
+    if (whiteEdit || fullEditOpen) return;
+    whiteFinishingRef.current = false;
+    whiteRef.current = run.text;
+    setWhiteText(run.text);
+    setWhiteEdit({ index: index, original: run.text });
+    setHint(null);
+  }
+
+  function onWhiteChange(e) {
+    var value = e && e.target ? String(e.target.value) : '';
+    whiteRef.current = value;
+    setWhiteText(value);
+    setHint(null);
+  }
+
+  function finishWhiteEdit(e) {
+    if (!whiteEdit || whiteFinishingRef.current) return true;
+    whiteFinishingRef.current = true;
+    var target = whiteEdit;
+    var nextText = String(whiteRef.current == null ? '' : whiteRef.current);
+    // 失焦到另一个按钮时不要抢回焦点（否则点「接受」这类操作可能被打断）；
+    // 失焦到 body（节点被 Diff 重算替换掉）才把焦点拉回块，保证 Ctrl+Z 有落点。
+    var related = e && e.relatedTarget;
+    var refocus = !related || String(related.tagName || '').toUpperCase() === 'BODY';
+    setWhiteEdit(null);
+    if (nextText === target.original) {
+      if (refocus) focusBlock();
+      return true;
+    }
+    var res = LH_L1.applyDiffEdit(block.id, target.index, 'replace-eq', nextText);
+    if (!res.ok) {
+      setHint(res.message || '片段修改失败');
+      return false;
+    }
+    setHint(null);
+    if (refocus) focusBlock();
+    return true;
+  }
+
+  function onWhiteKeyDown(e) {
+    if (!e) return;
+    var mod = e.ctrlKey || e.metaKey;
+    if (e.key === 'Escape') {
+      stopDiffEvent(e);
+      setWhiteEdit(null);
+      setHint(null);
+      focusBlock();
+      return;
+    }
+    if (mod && e.key === 'Enter') {
+      stopDiffEvent(e);
+      finishWhiteEdit();
+      return;
+    }
+    // Ctrl+Z 留给 textarea 原生撤销，不冒泡到根节点。
+    if (typeof e.stopPropagation === 'function') e.stopPropagation();
+  }
+
+  function toggleFullEdit() {
+    if (fullEditOpen) {
+      finishFullEdit();
+      setFullEditOpen(false);
+      return;
+    }
+    if (whiteEdit) finishWhiteEdit();
+    var text = currentDraftText();
+    fullRef.current = text;
+    setFullText(text);
+    setFullEditOpen(true);
+    setHint(null);
+  }
+
+  function onFullChange(e) {
+    var value = e && e.target ? String(e.target.value) : '';
+    fullRef.current = value;
+    setFullText(value);
+    setHint(null);
+  }
+
+  function finishFullEdit() {
+    if (!fullEditOpen) return true;
+    var nextText = String(fullRef.current == null ? '' : fullRef.current);
+    var current = currentDraftText();
+    if (nextText === current) return true;
+    var res = LH_L1.setEditDraft(block.id, nextText);
+    if (!res.ok) {
+      setHint(res.message || '全文微调失败');
+      return false;
+    }
+    setHint(null);
+    return true;
+  }
+
+  function onFullKeyDown(e) {
+    if (!e) return;
+    var mod = e.ctrlKey || e.metaKey;
+    if (e.key === 'Escape') {
+      stopDiffEvent(e);
+      finishFullEdit();
+      setFullEditOpen(false);
+      return;
+    }
+    if (mod && e.key === 'Enter') {
+      stopDiffEvent(e);
+      finishFullEdit();
+      return;
+    }
+    if (typeof e.stopPropagation === 'function') e.stopPropagation();
+  }
+
   function accept() {
+    // 先提交在编辑中的片段/全文，再接受；acceptEdit 读的是 core 里的 draft，
+    // 这样「点接受时焦点还在 textarea」也不会丢掉最后几个字。
+    if (finishWhiteEdit() === false) return;
+    if (finishFullEdit() === false) return;
     var res = LH_L1.acceptEdit(LH_L1.getState(), block.id);
     if (applySessionResult(res)) setHint(null);
     else setHint((res && res.message) || '接受失败');
   }
 
   function reject() {
+    setWhiteEdit(null);
+    setFullEditOpen(false);
     var res = LH_L1.rejectEdit(LH_L1.getState(), block.id);
     if (res && res.ok) setHint(null);
     else setHint((res && res.message) || '拒绝失败');
@@ -1639,25 +1879,133 @@ function LHBlock(props) {
       onFocus: function () { setFocused(true); },
     }));
   } else if (edit.state === LH_L1.EDIT_STATE.DIFF) {
-    var ops = LH_DOC.diffChars(block.text || '', edit.result);
-    var diffStats = LH_DOC.diffStats(ops);
-    kids.push(blockShell(block, ops.map(function (op, idx) {
-      if (op.type === 'del') return h('span', { key: 'd' + idx, style: DS.del, title: '删除' }, op.text);
-      if (op.type === 'ins') return h('span', { key: 'i' + idx, style: DS.ins, title: '新增' }, op.text);
-      return h('span', { key: 'e' + idx }, op.text);
+    var sourceText = edit.source || block.text || '';
+    var draftText = edit.draft != null ? edit.draft : edit.result;
+    var runs = LH_DOC.diffRuns(sourceText, draftText);
+    var diffStats = LH_DOC.diffStats(runs);
+    var diffLocked = !!whiteEdit || fullEditOpen;
+    kids.push(blockShell(block, runs.map(function (run, idx) {
+      if (run.type === 'del') {
+        return h('span', {
+          key: 'd' + idx,
+          style: Object.assign({}, DS.diffDelClick, diffLocked ? { pointerEvents: 'none', opacity: 0.55 } : null),
+          title: diffLocked ? '先完成当前编辑' : '点击恢复这段被 AI 删除的文字',
+          role: 'button',
+          tabIndex: diffLocked ? -1 : 0,
+          'aria-disabled': diffLocked ? 'true' : undefined,
+          'data-lh-diff-del': String(idx),
+          onClick: function (e) { clickDiffRun(idx, 'revive-del', e); },
+          onDoubleClick: stopDiffEvent,
+          onKeyDown: onDiffKeyDown(idx, 'revive-del'),
+        }, run.text);
+      }
+      if (run.type === 'ins') {
+        return h('span', {
+          key: 'i' + idx,
+          style: Object.assign({}, DS.diffInsClick, diffLocked ? { pointerEvents: 'none', opacity: 0.55 } : null),
+          title: diffLocked ? '先完成当前编辑' : '点击删除这段 AI 新增的文字',
+          role: 'button',
+          tabIndex: diffLocked ? -1 : 0,
+          'aria-disabled': diffLocked ? 'true' : undefined,
+          'data-lh-diff-ins': String(idx),
+          onClick: function (e) { clickDiffRun(idx, 'drop-ins', e); },
+          onDoubleClick: stopDiffEvent,
+          onKeyDown: onDiffKeyDown(idx, 'drop-ins'),
+        }, run.text);
+      }
+      // eq：点一下就地把这一片段换成受控 textarea；输入过程不重算 Diff，提交后再算。
+      if (whiteEdit && whiteEdit.index === idx) {
+        return h('textarea', {
+          key: 'e' + idx,
+          style: DS.diffInlineEdit,
+          value: whiteText,
+          rows: Math.max(1, Math.min(6, String(whiteText).split('\n').length)),
+          autoFocus: true,
+          spellCheck: false,
+          'data-lh-diff-eq-input': String(idx),
+          'aria-label': '编辑这段未改动的文字',
+          onChange: onWhiteChange,
+          onKeyDown: onWhiteKeyDown,
+          onBlur: finishWhiteEdit,
+          ref: function (el) {
+            try { if (el && typeof el.focus === 'function') el.focus(); } catch { /* noop */ }
+          },
+        });
+      }
+      return h('span', {
+        key: 'e' + idx,
+        style: Object.assign({}, DS.diffEqClick, diffLocked ? { pointerEvents: 'none', opacity: 0.55 } : null),
+        title: diffLocked ? '先完成当前编辑' : '点击编辑这段未改动的文字（可直接补字）',
+        role: 'button',
+        tabIndex: diffLocked ? -1 : 0,
+        'aria-disabled': diffLocked ? 'true' : undefined,
+        'data-lh-diff-eq': String(idx),
+        onClick: function (e) {
+          if (diffLocked) return;
+          if (e && e.detail > 1) return;
+          stopDiffEvent(e);
+          beginWhiteEdit(idx, run);
+        },
+        onDoubleClick: stopDiffEvent,
+        onKeyDown: function (e) {
+          if (!e) return;
+          if (e.key === 'Enter' || e.key === ' ') {
+            stopDiffEvent(e);
+            beginWhiteEdit(idx, run);
+          }
+        },
+      }, run.text);
     })));
-    kids.push(h('div', { key: 'bar', style: DS.diffBar },
-      h('span', { style: DS.diffMeta }, LH_L1.editOpLabel(edit.op) + ' · +' + diffStats.added + ' / −' + diffStats.removed + ' 字'),
-      h('button', {
-        type: 'button', style: DS.btnPrimary,
-        onClick: accept,
-      }, '接受'),
-      h('button', {
-        type: 'button', style: DS.btnGhost,
-        onClick: reject,
-      }, '拒绝'),
-      h('span', { style: DS.diffHint }, '接受后写回正文；右上角「撤销」可回退（上限 20）')));
-    if (hint) kids.push(h('div', { key: 'hint', style: DS.tip }, hint));
+
+    if (fullEditOpen) {
+      kids.push(h('div', { key: 'full-edit', style: DS.fullEditBox, 'data-lh-full-edit-box': '1' },
+        h('div', { style: DS.diffHint }, '微调最终文本：失焦或 Ctrl+Enter 应用；上方红绿对比会按最终文本重算'),
+        h('textarea', {
+          style: DS.fullEditArea,
+          value: fullText,
+          rows: 5,
+          spellCheck: false,
+          'data-lh-full-edit-input': '1',
+          'aria-label': '微调最终文本',
+          onChange: onFullChange,
+          onKeyDown: onFullKeyDown,
+          onBlur: finishFullEdit,
+        })));
+    }
+
+    var barKids = [
+      h('span', { key: 'meta', style: DS.diffMeta }, LH_L1.editOpLabel(edit.op) + ' · +' + diffStats.added + ' / −' + diffStats.removed + ' 字'),
+    ];
+    if (edit.manual) {
+      barKids.push(h('button', {
+        key: 'rediscard',
+        type: 'button',
+        style: DS.btnGhost,
+        'data-lh-discard-manual': '1',
+        title: '放弃当前手动微调，按同一操作重新请求 AI 改写',
+        onClick: function () { begin(edit.op || 'rewrite'); },
+      }, '重新改写（放弃微调）'));
+    }
+    barKids.push(h('button', {
+      key: 'full',
+      type: 'button',
+      style: DS.btnGhost,
+      'data-lh-full-edit': '1',
+      onClick: toggleFullEdit,
+    }, fullEditOpen ? '收起微调' : '微调全文'));
+    barKids.push(h('button', {
+      key: 'accept',
+      type: 'button', style: DS.btnPrimary,
+      onClick: accept,
+    }, '接受'));
+    barKids.push(h('button', {
+      key: 'reject',
+      type: 'button', style: DS.btnGhost,
+      onClick: reject,
+    }, '拒绝'));
+    barKids.push(h('span', { key: 'hint', style: DS.diffHint }, '红字点回、绿字点删、白字点改；接受写回最终合成文本；撤销可回退（上限 20）'));
+    kids.push(h('div', { key: 'bar', style: DS.diffBar }, barKids));
+    if (hint) kids.push(h('div', { key: 'tip', style: DS.tip }, hint));
   } else if (edit.state === LH_L1.EDIT_STATE.ERROR) {
     kids.push(blockShell(block, block.text || ''));
     kids.push(h('div', { key: 'err', style: DS.errBox },
@@ -1684,7 +2032,11 @@ function LHBlock(props) {
     style: Object.assign({}, DS.blk, focused ? DS.blkFocus : null),
     tabIndex: 0,
     role: 'group',
-    title: editing ? '编辑中：Ctrl+Enter / Esc 退出' : '双击可直接编辑这段文字',
+    title: editing
+      ? '编辑中：Ctrl+Enter / Esc 退出'
+      : (edit.state === LH_L1.EDIT_STATE.DIFF
+        ? '对比中：点红字恢复、点绿字删除、点白字编辑'
+        : '双击可直接编辑这段文字'),
     'aria-label': '可改写' + blockTypeLabel(block),
     onDoubleClick: function (e) {
       // 双击按钮（工具条 / 撤销）不该顺手进入编辑态：只认块正文上的双击。
@@ -1712,6 +2064,7 @@ function LHBlock(props) {
 // 冒烟测试与后续阶段从这里取句柄；不改变任何 UI 行为。
 if (typeof exports !== 'undefined' && exports) {
   exports.__v20 = {
+    LH_DOC: LH_DOC,
     LH_L1: LH_L1,
     LHConsole: LHConsole,
     LHMainView: LHMainView,

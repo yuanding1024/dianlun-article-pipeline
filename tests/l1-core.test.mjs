@@ -444,11 +444,24 @@ async function waitFor(predicate, label, timeoutMs = 1500) {
 
 test('改写：客户端操作表与宿主 OP_SPEC 完全一致', () => {
   assert.deepEqual(LH_L1.EDIT_OPS.map((o) => o.op), Object.keys(OP_SPEC));
+  assert.equal(LH_L1.EDIT_OPS.length, 5);
   for (const item of LH_L1.EDIT_OPS) {
     assert.equal(item.label, OP_SPEC[item.op].label, `${item.op} 标签不一致`);
     assert.ok(item.hint && item.hint.length > 4, `${item.op} 缺少提示语`);
   }
   assert.equal(LH_L1.editOpByCode('academic').label, '学术化');
+  assert.equal(LH_L1.editOpLabel('humanize'), '人类风格润色');
+  assert.equal(
+    LH_L1.editOpByCode('humanize').hint,
+    '将尝试打破机器生成痕迹。注意：并非绝对免检，请结合红绿对比自行判断是否采用。',
+    'UI title 必须与产品要求的预期管理文案一致',
+  );
+  assert.deepEqual(LH_L1.buildEditRequest('b1-2', 'humanize', '原文'), {
+    blockId: 'b1-2',
+    op: 'humanize',
+    text: '原文',
+    model: 'deepseek',
+  });
   assert.equal(LH_L1.editOpByCode('nope'), null);
   assert.equal(LH_L1.editOpLabel('nope'), '改写');
 });

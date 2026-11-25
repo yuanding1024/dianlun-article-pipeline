@@ -19,7 +19,7 @@ every character you edit in the UI lands back on disk as a Markdown file.
 | | Feature | In one sentence |
 |---|---|---|
 | 🚀 | **Two-stage flow** | L1 "quick draft" fills a form and streams a draft; L2 "preview desk" opens in place for line-by-line polish — no jumping, no copy-paste |
-| 🩺 | **Paragraph surgery** | Hover any paragraph →【expand / condense / academic / rewrite】; review the red/green diff before accepting or rejecting |
+| 🩺 | **Paragraph surgery** | Hover any paragraph →【expand / condense / academic / rewrite / humanize】; review the red/green diff before accepting or rejecting |
 | ✏️ | **Inline editing** | Double-click any paragraph to type directly; Ctrl+Enter / Esc / blur saves, Ctrl+Z undoes |
 | 🎯 | **Real background material** | Paste the actual event flow, interview quotes or must-appear facts; the model writes from them instead of inventing |
 | ↩️ | **Undo everything** | Every accept or inline edit is a snapshot; 20-step undo stack, via Ctrl/Cmd+Z or the toolbar button |

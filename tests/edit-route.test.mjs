@@ -13,12 +13,16 @@ import {
   DRAFT_MAX_RAW_MATERIAL,
   MODELS,
   PROVIDERS,
+  OP_SPEC,
   createEditHandler,
   registerEditRoute,
   resolveCredentials,
   resolveProvider,
   buildMessages,
   buildDraftMessages,
+  requestTemperature,
+  HUMANIZE_TEMPERATURE,
+  DEFAULT_EDIT_TEMPERATURE,
   draftWordBudget,
   DRAFT_WORD_CAP_SLACK,
   echoDraft,
@@ -93,14 +97,14 @@ function parseSse(text) {
     });
 }
 
-test('status：echo 模式下如实报告 provider / 无 Key / 四种操作', async () => {
+test('status：echo 模式下如实报告 provider / 无 Key / 五种操作', async () => {
   await withServer({ cfg: { editProvider: 'echo' }, env: {}, keyFile: join(TMP, 'missing-status.json') }, async (base) => {
     const res = await fetch(base + '/status', { headers: { 'x-lunheng-edit': '1' } });
     assert.equal(res.status, 200);
     const body = await res.json();
     assert.equal(body.provider, 'echo');
     assert.equal(body.hasKey, false);
-    assert.deepEqual(body.ops.sort(), ['academic', 'condense', 'expand', 'rewrite']);
+    assert.deepEqual(body.ops.sort(), ['academic', 'condense', 'expand', 'humanize', 'rewrite']);
     assert.equal(body.route, EDIT_ROUTE);
     assert.equal(body.providers.deepseek.configured, false);
     assert.equal(body.providers.kimi.configured, false);
@@ -607,6 +611,46 @@ test('提示词：四种操作各自带指令，原文与引用约束都在', ()
   assert.throws(() => buildMessages({ op: 'nope', text: 'x' }), /未知操作/);
 });
 
+test('人类风格润色：白名单 + Prompt 含反检测 / 随机性指令，默认风格不写死「保持原风格」', () => {
+  assert.equal(OP_SPEC.humanize.label, '人类风格润色');
+  assert.equal(Object.keys(OP_SPEC).length, 5);
+
+  const msgs = buildMessages({
+    op: 'humanize',
+    text: '因此，综上所述，这个方案值得推广[1]。然而它也有一些局限。',
+  });
+  const user = msgs[1].content;
+  const system = msgs[0].content;
+
+  // ① Burstiness / ② Perplexity / ③ 随机性与人性化：三条指令必须真的进 prompt。
+  assert.match(user, /Burstiness/);
+  assert.match(user, /长短句交错/);
+  assert.match(user, /极短的短句/);
+  assert.match(user, /Perplexity/);
+  assert.match(user, /因此、综上所述/);
+  assert.match(user, /倒装/);
+  assert.match(user, /破折号/);
+  assert.match(user, /每次改写的风格有差异/);
+  assert.match(user, /真实思考的痕迹/);
+  // 硬边界不能丢。
+  assert.match(user, /不得改变原意/);
+  assert.match(user, /引用标记必须原样保留/);
+  assert.match(system, /像人写的/);
+  assert.match(user, /自然的人类写作风格/);
+  assert.doesNotMatch(user, /风格：保持原风格/);
+
+  // 宿主校验必须放行 humanize，并保持 op 原样。
+  const ok = validateEditPayload({ blockId: 'b1-2', op: 'humanize', text: '原文' });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.value.op, 'humanize');
+  assert.equal(ok.value.model, 'deepseek');
+
+  // 采样层随机性：humanize 用更高温度，普通操作保持 0.7。
+  assert.equal(requestTemperature('humanize'), HUMANIZE_TEMPERATURE);
+  assert.equal(requestTemperature('expand'), DEFAULT_EDIT_TEMPERATURE);
+  assert.ok(HUMANIZE_TEMPERATURE > DEFAULT_EDIT_TEMPERATURE);
+});
+
 test('SSE 行解析：delta / done / 注释行 / 坏行 / 上游错误', () => {
   assert.deepEqual(parseSseDataLine('data: {"choices":[{"delta":{"content":"好"}}]}'), { kind: 'delta', text: '好' });
   assert.deepEqual(parseSseDataLine('data: [DONE]'), { kind: 'done' });
@@ -624,11 +668,13 @@ test('脱敏：Key 形状打码并截断', () => {
   assert.ok(out.length <= 240);
 });
 
-test('echo 变换：四种操作都有确定性差异', () => {
+test('echo 变换：五种操作都有确定性差异', () => {
   assert.ok(echoTransform('expand', '段落').length > '段落'.length);
   assert.ok(echoTransform('condense', '这是一个足够长的段落用来测试压缩比例是否生效').length < '这是一个足够长的段落用来测试压缩比例是否生效'.length);
   assert.match(echoTransform('academic', '这个结论很常见，但是也很有争议'), /较为|然而/);
   assert.ok(echoTransform('rewrite', '段落').startsWith('换言之'));
+  assert.match(echoTransform('humanize', '因此，综上所述，这个方案值得推广'), /所以|说到底/);
+  assert.ok(echoTransform('humanize', '一段没有高频连接词的原文').length > '一段没有高频连接词的原文'.length);
 });
 
 test('校验函数：合法载荷通过，超长与非法字段拦下', () => {

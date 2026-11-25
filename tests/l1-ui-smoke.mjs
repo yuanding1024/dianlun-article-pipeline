@@ -503,16 +503,22 @@ test('L2 头部字数：超目标 15% 标红并提示【精简】，边界与无
   assert.equal(findNodes(okTree, (n) => n.props && n.props['data-lh-words-hint']).length, 0);
 });
 
-test('L2 悬停工具条：每块都有【扩写/精简/学术化/重写】按钮且键盘可达', () => {
+test('L2 悬停工具条：每块都有【扩写/精简/学术化/重写/人类风格润色】按钮且键盘可达', () => {
   const doc = api.LH_L1.makeDoc('# 标题\n\n第一段。\n\n第二段。', { topic: '题目' });
   const tree = api.LHDocView({ doc });
 
-  const ops = ['扩写', '精简', '学术化', '重写'];
+  const ops = ['扩写', '精简', '学术化', '重写', '人类风格润色'];
   for (const label of ops) {
     const buttons = findNodes(tree, (n) => n.type === 'button' && textOf(n) === label);
     assert.ok(buttons.length >= 1, `缺少工具条按钮：${label}`);
     assert.equal(typeof buttons[0].props.onClick, 'function');
   }
+  const humanize = findNodes(tree, (n) => n.type === 'button' && textOf(n) === '人类风格润色')[0];
+  assert.equal(
+    humanize.props.title,
+    '将尝试打破机器生成痕迹。注意：并非绝对免检，请结合红绿对比自行判断是否采用。',
+    '人类风格润色必须带合规预期管理 title',
+  );
 
   const toolbars = findNodes(tree, (n) => n.props && n.props.role === 'toolbar');
   assert.ok(toolbars.length >= 1);
@@ -530,6 +536,33 @@ test('L2 悬停工具条：每块都有【扩写/精简/学术化/重写】按�
   assert.equal(typeof blocks[0].props.onFocus, 'function');
   assert.equal(typeof blocks[0].props.onMouseEnter, 'function');
   assert.equal(typeof blocks[0].props.onBlur, 'function');
+});
+
+test('L2 人类风格润色：点击按钮把 op=humanize 交给 streamEdit（不新增 L1 入口）', () => {
+  const doc = api.LH_L1.makeDoc('# 标题\n\n因此，综上所述，这段文字有明显的机器味。', { topic: '题目' });
+  const block = doc.blocks.find((b) => b.type === 'paragraph');
+  const tree = api.LHDocView({ doc });
+  const btn = findNodes(tree, (n) => n.type === 'button' && textOf(n) === '人类风格润色')[0];
+  assert.ok(btn, 'L2 工具条应有「人类风格润色」');
+
+  const calls = [];
+  const original = api.LH_L1.streamEdit;
+  api.LH_L1.streamEdit = function (blockId, op, text) {
+    calls.push({ blockId, op, text });
+    return Promise.resolve();
+  };
+  try {
+    btn.props.onClick();
+  } finally {
+    api.LH_L1.streamEdit = original;
+  }
+  assert.equal(calls.length, 1, '点击应恰好发起一次流式改写');
+  assert.equal(calls[0].blockId, block.id);
+  assert.equal(calls[0].op, 'humanize', '必须复用 streamEdit 并传 humanize');
+  assert.equal(calls[0].text, block.text);
+  // L1 控制台不应出现该按钮（本功能只在 L2）。
+  const landing = api.LHLanding({});
+  assert.equal(findNodes(landing, (n) => n.type === 'button' && textOf(n) === '人类风格润色').length, 0);
 });
 
 test('L2 diff：红删/绿增，拒绝丢弃、接受写回，撤销按钮与 Ctrl+Z 可回退', async () => {

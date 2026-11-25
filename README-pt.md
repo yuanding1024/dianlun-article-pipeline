@@ -16,7 +16,7 @@ Lunheng nasceu como uma **pipeline de escrita profunda de 9 papéis** (tema → 
 | | Recurso | Em uma frase |
 |---|---|---|
 | 🚀 | **Fluxo em duas etapas** | L1 «rascunho rápido» preenche um formulário e emite o rascunho em streaming; L2 «mesa de pré-visualização» abre no mesmo lugar para polir linha a linha, sem saltos nem copiar e colar |
-| 🩺 | **Cirurgia de parágrafos** | Passe o mouse em qualquer parágrafo →【expandir / condensar / acadêmico / reescrever】; revise o diff vermelho/verde antes de aceitar ou rejeitar |
+| 🩺 | **Cirurgia de parágrafos** | Passe o mouse em qualquer parágrafo →【expandir / condensar / acadêmico / reescrever / humanizar】; revise o diff vermelho/verde antes de aceitar ou rejeitar |
 | ✏️ | **Edição direta** | Dê um clique duplo em qualquer parágrafo para digitar direto; Ctrl+Enter / Esc / perder o foco salva, e Ctrl+Z desfaz |
 | 🎯 | **Material de fundo real** | Cole o fluxo real do evento, falas de entrevistas ou fatos que devem aparecer; o modelo escreve a partir deles em vez de inventar |
 | ↩️ | **Desfazer tudo** | Cada aceitação ou edição direta é um snapshot; pilha de desfazer de 20 passos com Ctrl/Cmd+Z ou o botão da barra |

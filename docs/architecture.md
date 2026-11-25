@@ -75,6 +75,17 @@ Mermaid 源码 4 张图（装载面 / 编排面 / 门禁面 / 修订回环）：
 
 **共同口径**：以上模块都**零第三方依赖**；除模型桥（仅在用户点生成/改写时把**当前段落或题目**发往用户配置的模型服务）外，**不主动外发网络请求**；项目数据面默认只读，**唯一客户端写面 = `/lunheng-doc` 写 `run/<id>/doc.json`**。写盘例外逐条写明：`lunheng_m_gate` 传 `report` 时写门报告（受可写范围围栏）；面板注册与诊断经 `writePanelStatus()` 写 `lunheng-panel-status.json`（不含项目内容）；监听器默认只标记。所有路径判定统一走 `lib/run-path-fence.mjs` 的**三层围栏**（词法 → 结构 → realpath 物理层），**新入口不得自写一套**（审计 §优化方向 2）。逐项信任边界与残余风险见 [`SECURITY.md`](../SECURITY.md)。
 
+## v20 阶段 11 增补（人类风格润色）
+
+阶段 11 **没有新增任何 HTTP 面**，只在既有 `/lunheng-edit/edit` 的操作白名单里增加 `humanize`：
+
+| 关注点 | 落点 | 机制 |
+|---|---|---|
+| 操作白名单 | `lib/edit.mjs` 的 `OP_SPEC` | 新增 `humanize`（label「人类风格润色」）；`validateEditPayload` / `buildEditRequest` / `/status.ops` 自动跟随 |
+| Prompt | `lib/edit.mjs` 的 `buildMessages()` + `requestTemperature()` | 四条指令：Burstiness（长短句交错/极短句）、Perplexity（替换高频连接词）、倒装/破折号/语序调整等随机性、不得改变原意或编造事实；默认 style 特化为「自然的人类写作风格」；采样温度 0.7 → 0.95 |
+| UI | `20-l1-core.js` 的 `EDIT_OPS` + `40-doc-view.js` 工具条 | 仅在 L2 悬停工具条追加第五个按钮；`title` 为合规预期管理文案；点击复用 `streamEdit`，结果走既有红绿 diff / 接受 / 拒绝 / 撤销 |
+| 产品边界 | UI title + `docs/阶段11-人类风格润色.md` | 明确「并非绝对免检」，不承诺绕过任何检测器，不针对特定平台做对抗优化 |
+
 ## v20 阶段 10 增补（真实素材 / 段落直改）
 
 阶段 10 同样**没有新增任何 HTTP 面**；改动落在「请求字段 + 提示词 + 客户端交互」三处：

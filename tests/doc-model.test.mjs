@@ -88,6 +88,19 @@ test('往返：极简文档（含分隔线与列表）同样稳定', () => {
   assert.ok(doc.blocks.some((b) => b.type === 'hr'));
 });
 
+test('纯文本：toPlainText 按块取 text、单换行拼接、跳过 hr/空块', () => {
+  const doc = LH_DOC.createDoc('# 标题\n\n正文一\n\n- 列表项\n\n---\n\n> 引用\n\n结尾');
+  assert.equal(LH_DOC.toPlainText(doc), '标题\n正文一\n列表项\n引用\n结尾');
+  assert.equal(LH_DOC.toPlainText(null), '');
+  assert.equal(LH_DOC.toPlainText({ blocks: [{ type: 'heading', text: '仅有标题' }] }), '仅有标题');
+  // 纯文本不能带 Markdown 标记。
+  assert.doesNotMatch(LH_DOC.toPlainText(doc), /^#|\n- |^> /m);
+
+  // 代码块不带 Markdown 围栏行，但保留代码正文。
+  const codeDoc = LH_DOC.createDoc('# 标题\n\n```js\nconst a = 1;\n```');
+  assert.equal(LH_DOC.toPlainText(codeDoc), '标题\nconst a = 1;');
+});
+
 test('大纲：按标题层级嵌套，节点指向块 id', () => {
   const doc = LH_DOC.createDoc(academic);
   const roots = doc.outline;

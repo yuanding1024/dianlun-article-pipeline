@@ -41,7 +41,7 @@ const exportSrc = readFileSync(new URL('../src/parts/50-export.js', import.meta.
 const api = new Function(
   '__reactStub',
   prelude + '\n' + docSrc + '\n' + l1Src + '\n' + consoleSrc + '\n' + viewSrc + '\n' + exportSrc +
-    '\nreturn { LH_DOC: LH_DOC, LH_L1: LH_L1, LH_EXPORT: LH_EXPORT, LHConsole: LHConsole, LHMainView: LHMainView, LHLanding: LHLanding, LHDocView: LHDocView, LHBlock: LHBlock, LHHistoryItem: LHHistoryItem, historyMetaText: historyMetaText, lhToolsVisible: lhToolsVisible, lhIsSaveShortcut: lhIsSaveShortcut, lhIsTextEntryTarget: lhIsTextEntryTarget, outlineForNav: outlineForNav, wordOverState: wordOverState, Panel: Panel };',
+    '\nreturn { LH_DOC: LH_DOC, LH_L1: LH_L1, LH_EXPORT: LH_EXPORT, LHConsole: LHConsole, LHMainView: LHMainView, LHLanding: LHLanding, LHDocView: LHDocView, LHBlock: LHBlock, LHHistoryItem: LHHistoryItem, historyMetaText: historyMetaText, lhToolsVisible: lhToolsVisible, lhIsSaveShortcut: lhIsSaveShortcut, lhIsTextEntryTarget: lhIsTextEntryTarget, lhCopyText: lhCopyText, outlineForNav: outlineForNav, wordOverState: wordOverState, Panel: Panel };',
 )(reactStub);
 
 /** 递归展开函数组件（假 React 不会替我们渲染），只用于断言与取文本。 */
@@ -1236,6 +1236,80 @@ test('L2 导出：四种格式分派到 exportDoc，成功/失败都走内联提
   } finally {
     api.LH_EXPORT.exportDoc = original;
   }
+});
+
+test('L2 复制：段落复制 block.text、全文复制 toPlainText、Toast 提示', async () => {
+  const doc = api.LH_L1.makeDoc('# 标题\n\n第一段。\n\n第二段。', { topic: '题目' });
+  const block = doc.blocks.find((b) => b.type === 'paragraph');
+  const copied = [];
+  const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', {
+    value: { clipboard: { writeText(value) { copied.push(value); return Promise.resolve(); } } },
+    configurable: true,
+  });
+  try {
+    const render = makeStatefulDocViewRenderer(doc);
+    let tree = render();
+
+    const blockCopy = findNodes(tree, (n) => n.props && n.props['data-lh-copy-block'] === '1')[0];
+    assert.ok(blockCopy, '段落工具条应有复制按钮');
+    assert.match(blockCopy.props.title, /纯文本/);
+    blockCopy.props.onClick();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(copied[0], block.text, '段落复制必须只写 block.text');
+
+    tree = render();
+    let toast = findNodes(tree, (n) => n.props && n.props['data-lh-toast'])[0];
+    assert.ok(toast, '复制成功应出现 Toast');
+    assert.equal(textOf(toast), '已复制到剪贴板');
+
+    const allCopy = findNodes(tree, (n) => n.props && n.props['data-lh-copy-all'] === '1')[0];
+    assert.ok(allCopy, '顶部应有复制全文按钮');
+    allCopy.props.onClick();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(copied[1], api.LH_DOC.toPlainText(doc), '全文复制必须走纯文本拼接');
+    assert.doesNotMatch(copied[1], /^#/m, '全文复制不能带 Markdown 标题标记');
+    tree = render();
+    toast = findNodes(tree, (n) => n.props && n.props['data-lh-toast'])[0];
+    assert.equal(textOf(toast), '已复制到剪贴板');
+  } finally {
+    if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator);
+    else delete globalThis.navigator;
+  }
+});
+
+test('复制兜底：clipboard 不可用时 execCommand("copy")，无 document 如实失败', async () => {
+  const calls = [];
+  let area = null;
+  const body = {
+    appendChild(el) { area = el; el.parentNode = body; calls.push('append'); },
+    removeChild() { calls.push('remove'); },
+  };
+  const fakeDoc = {
+    createElement(tag) {
+      assert.equal(tag, 'textarea');
+      return {
+        value: '',
+        style: {},
+        setAttribute() {},
+        select() { calls.push('select'); },
+        setSelectionRange() { calls.push('range'); },
+        parentNode: null,
+      };
+    },
+    body,
+    execCommand(cmd) { calls.push(cmd); return true; },
+  };
+  const res = await api.lhCopyText('纯文本内容', { navigator: null, document: fakeDoc });
+  assert.equal(res.ok, true);
+  assert.equal(res.method, 'execCommand');
+  assert.equal(area.value, '纯文本内容');
+  assert.ok(calls.includes('copy'));
+  assert.ok(calls.includes('remove'), '临时 textarea 必须移除');
+
+  const failed = await api.lhCopyText('x', { navigator: null, document: null });
+  assert.equal(failed.ok, false);
+  assert.equal(failed.reason, 'no-clipboard');
 });
 
 test('L2 Ctrl+S：root 与全局 window 两路都能立刻手动保存并给提示', async () => {

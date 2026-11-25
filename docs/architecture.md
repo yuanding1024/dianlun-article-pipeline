@@ -75,6 +75,17 @@ Mermaid 源码 4 张图（装载面 / 编排面 / 门禁面 / 修订回环）：
 
 **共同口径**：以上模块都**零第三方依赖**；除模型桥（仅在用户点生成/改写时把**当前段落或题目**发往用户配置的模型服务）外，**不主动外发网络请求**；项目数据面默认只读，**唯一客户端写面 = `/lunheng-doc` 写 `run/<id>/doc.json`**。写盘例外逐条写明：`lunheng_m_gate` 传 `report` 时写门报告（受可写范围围栏）；面板注册与诊断经 `writePanelStatus()` 写 `lunheng-panel-status.json`（不含项目内容）；监听器默认只标记。所有路径判定统一走 `lib/run-path-fence.mjs` 的**三层围栏**（词法 → 结构 → realpath 物理层），**新入口不得自写一套**（审计 §优化方向 2）。逐项信任边界与残余风险见 [`SECURITY.md`](../SECURITY.md)。
 
+## v20 阶段 13 增补（纯文本复制）
+
+阶段 13 **纯客户端，无 HTTP 面**：
+
+| 关注点 | 落点 | 机制 |
+|---|---|---|
+| 纯文本口径 | `10-doc-model.js` 的 `toPlainText(doc)` | 逐块取 `text`，块间单 `\n`，跳过 `hr`/空块；不输出 `#`、列表符、引用符或代码围栏 |
+| 剪贴板 | `40-doc-view.js` 的 `lhCopyText` | 优先 `navigator.clipboard.writeText`；不可用/被拒时退回只读 textarea + `execCommand('copy')`，永不 reject |
+| 交互 | `40-doc-view.js` | 段落工具条【复制】只写 `block.text`；顶部「导出」旁【复制全文】写 `toPlainText(doc)`；成功后底部 Toast 2 秒自动消失 |
+| 样式边界 | 设计如此 | 只写字符串纯文本，不生成 `text/html`，不经过选区/`innerText`，因此不会把网页背景与反色字体带进 Word/WPS |
+
 ## v20 阶段 12 增补（Diff 态局部微调）
 
 阶段 12 **没有新增 HTTP 面、没有改 diffChars 算法**，只在 Diff 态增加一份可编辑的 `draft`：

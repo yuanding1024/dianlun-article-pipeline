@@ -61,6 +61,8 @@ assert.equal(typeof mod.__v20.LH_L1.applyDiffClick, 'function', '阶段 12：app
 assert.equal(typeof mod.__v20.LH_L1.applyDiffEdit, 'function', '阶段 12：applyDiffEdit 应导出');
 assert.equal(typeof mod.__v20.LH_L1.undoLastDraft, 'function', '阶段 12：undoLastDraft 应导出');
 assert.equal(mod.__v20.LH_L1.DRAFT_UNDO_LIMIT, 20);
+assert.equal(typeof mod.__v20.LH_DOC.toPlainText, 'function', '阶段 13：toPlainText 应导出');
+assert.equal(typeof mod.__v20.lhCopyText, 'function', '阶段 13：lhCopyText 应导出');
 assert.equal(typeof mod.__v20.LH_L1.cancelEdit, 'function');
 assert.equal(typeof mod.__v20.LH_L1.acceptEdit, 'function');
 assert.equal(typeof mod.__v20.LH_L1.subscribeEdits, 'function');

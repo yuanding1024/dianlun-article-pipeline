@@ -345,6 +345,33 @@ var LH_DOC = (function () {
     return body ? trimTrailingBlankLines(body) + '\n' : '';
   }
 
+  /**
+   * 阶段 13：复制全文用的纯文本。
+   * 不做 Markdown 序列化（否则会带 # / - / > / ```），也不带任何 HTML；
+   * 按块取 text，块之间用单个 \n 拼接；hr 与空块跳过。
+   */
+  function toPlainText(doc) {
+    var blocks = (doc && doc.blocks) || [];
+    var lines = [];
+    for (var i = 0; i < blocks.length; i++) {
+      var b = blocks[i];
+      if (!b || b.type === 'hr') continue;
+      var text = b.text == null ? '' : String(b.text);
+      if (b.type === 'code') {
+        // 代码块复制到 Word 时不应该带 Markdown 围栏行。
+        var codeLines = text.split('\n');
+        if (codeLines.length >= 2 && /^\s*(`{3,}|~{3,})/.test(codeLines[0]) &&
+          /^\s*(`{3,}|~{3,})\s*$/.test(codeLines[codeLines.length - 1])) {
+          codeLines = codeLines.slice(1, codeLines.length - 1);
+        }
+        text = codeLines.join('\n');
+      }
+      if (!text) continue;
+      lines.push(text);
+    }
+    return lines.join('\n');
+  }
+
   // ── 字数 ───────────────────────────────────────────────────────────────────
   // 口径与插件的 lunheng_char_count 对齐：汉字按字计；英文/数字按词计。
   // 另给一个「非空白字符数」，供 UI 显示「字符数」，不与字数混为一谈。
@@ -639,6 +666,7 @@ var LH_DOC = (function () {
     serializeBlock: serializeBlock,
     serializeBlocks: serializeBlocks,
     serializeDoc: serializeDoc,
+    toPlainText: toPlainText,
     countText: countText,
     docStats: docStats,
     diffChars: diffChars,

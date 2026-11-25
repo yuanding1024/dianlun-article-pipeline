@@ -346,26 +346,49 @@ var LH_DOC = (function () {
   }
 
   /**
-   * 阶段 13：复制全文用的纯文本。
-   * 不做 Markdown 序列化（否则会带 # / - / > / ```），也不带任何 HTML；
-   * 按块取 text，块之间用单个 \n 拼接；hr 与空块跳过。
+   * 阶段 13/14：单块 → 纯文本。标题不带 #，列表不带项目符号，引用不带 >，
+   * 代码块剥掉 Markdown 围栏行；hr 与空块由上层跳过。
    */
+  function blockPlainText(b) {
+    if (!b || b.type === 'hr') return '';
+    var text = b.text == null ? '' : String(b.text);
+    if (b.type === 'code') {
+      var codeLines = text.split('\n');
+      if (codeLines.length >= 2 && /^\s*(`{3,}|~{3,})/.test(codeLines[0]) &&
+        /^\s*(`{3,}|~{3,})\s*$/.test(codeLines[codeLines.length - 1])) {
+        codeLines = codeLines.slice(1, codeLines.length - 1);
+      }
+      text = codeLines.join('\n');
+    }
+    return text;
+  }
+
+  /** 阶段 13：整篇纯文本（复制全文）。 */
   function toPlainText(doc) {
     var blocks = (doc && doc.blocks) || [];
     var lines = [];
     for (var i = 0; i < blocks.length; i++) {
+      var text = blockPlainText(blocks[i]);
+      if (!text) continue;
+      lines.push(text);
+    }
+    return lines.join('\n');
+  }
+
+  /**
+   * 阶段 14：复制「一个标题 + 它下面直到下一个同级/更高级标题之前」的纯文本。
+   * 低一级的子标题及其正文都算在本节内；找不到标题块或传入非标题块时返回 ''。
+   */
+  function extractSectionText(doc, headingBlockId) {
+    var blocks = (doc && doc.blocks) || [];
+    var idx = findBlockIndex(doc, headingBlockId);
+    if (idx < 0 || !blocks[idx] || blocks[idx].type !== 'heading') return '';
+    var level = blocks[idx].level;
+    var lines = [];
+    for (var i = idx; i < blocks.length; i++) {
       var b = blocks[i];
-      if (!b || b.type === 'hr') continue;
-      var text = b.text == null ? '' : String(b.text);
-      if (b.type === 'code') {
-        // 代码块复制到 Word 时不应该带 Markdown 围栏行。
-        var codeLines = text.split('\n');
-        if (codeLines.length >= 2 && /^\s*(`{3,}|~{3,})/.test(codeLines[0]) &&
-          /^\s*(`{3,}|~{3,})\s*$/.test(codeLines[codeLines.length - 1])) {
-          codeLines = codeLines.slice(1, codeLines.length - 1);
-        }
-        text = codeLines.join('\n');
-      }
+      if (i > idx && b && b.type === 'heading' && b.level <= level) break;
+      var text = blockPlainText(b);
       if (!text) continue;
       lines.push(text);
     }
@@ -667,6 +690,7 @@ var LH_DOC = (function () {
     serializeBlocks: serializeBlocks,
     serializeDoc: serializeDoc,
     toPlainText: toPlainText,
+    extractSectionText: extractSectionText,
     countText: countText,
     docStats: docStats,
     diffChars: diffChars,

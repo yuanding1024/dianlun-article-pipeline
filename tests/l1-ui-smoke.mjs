@@ -1278,6 +1278,44 @@ test('L2 复制：段落复制 block.text、全文复制 toPlainText、Toast 提
   }
 });
 
+test('L2 复制：标题复制整节，到下一个同级标题前截断，title 文案正确', async () => {
+  const doc = api.LH_L1.makeDoc(
+    '# 总题\n\n开头\n\n## 第一节\n\n甲段\n\n### 子节\n\n乙段\n\n## 第二节\n\n丙段',
+    { topic: '题目' },
+  );
+  const h2 = doc.blocks.find((b) => b.type === 'heading' && b.text === '第一节');
+  api.LH_L1.setDoc(doc, { autosave: false });
+  const copied = [];
+  const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', {
+    value: { clipboard: { writeText(value) { copied.push(value); return Promise.resolve(); } } },
+    configurable: true,
+  });
+  try {
+    const render = makeStatefulDocViewRenderer(doc);
+    const tree = render();
+    const headingEl = findNodes(tree, (n) => n.props && n.props['data-block-id'] === h2.id)[0];
+    assert.ok(headingEl, '应找到小标题块');
+    const btn = findNodes(headingEl, (n) => n.props && n.props['data-lh-copy-block'] === '1')[0];
+    assert.ok(btn, '标题工具条应有复制按钮');
+    assert.equal(btn.props.title, '复制该标题及下方所有内容（纯文本）');
+
+    btn.props.onClick();
+    await new Promise((r) => setTimeout(r, 0));
+    const expected = api.LH_DOC.extractSectionText(doc, h2.id);
+    assert.equal(copied[0], expected);
+    assert.match(copied[0], /^第一节\n/, '复制内容必须以标题开头');
+    assert.match(copied[0], /甲段/);
+    assert.match(copied[0], /子节/);
+    assert.match(copied[0], /乙段/);
+    assert.doesNotMatch(copied[0], /第二节|丙段/, '必须在下一个同级标题前截断');
+  } finally {
+    if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator);
+    else delete globalThis.navigator;
+    api.LH_L1.clearDoc();
+  }
+});
+
 test('复制兜底：clipboard 不可用时 execCommand("copy")，无 document 如实失败', async () => {
   const calls = [];
   let area = null;

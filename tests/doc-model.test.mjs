@@ -101,6 +101,26 @@ test('纯文本：toPlainText 按块取 text、单换行拼接、跳过 hr/空�
   assert.equal(LH_DOC.toPlainText(codeDoc), '标题\nconst a = 1;');
 });
 
+test('章节纯文本：extractSectionText 含标题与子节，到下一个同级/更高级标题前截断', () => {
+  const doc = LH_DOC.createDoc(
+    '# 总题\n\n开头\n\n## 第一节\n\n甲段\n\n- 甲列表\n\n### 子节\n\n乙段\n\n## 第二节\n\n丙段',
+  );
+  const h1 = doc.blocks.find((b) => b.type === 'heading' && b.text === '总题');
+  const h2 = doc.blocks.find((b) => b.type === 'heading' && b.text === '第一节');
+  const h3 = doc.blocks.find((b) => b.type === 'heading' && b.text === '子节');
+  const h2b = doc.blocks.find((b) => b.type === 'heading' && b.text === '第二节');
+
+  assert.equal(LH_DOC.extractSectionText(doc, h2.id), '第一节\n甲段\n甲列表\n子节\n乙段');
+  assert.equal(LH_DOC.extractSectionText(doc, h3.id), '子节\n乙段');
+  assert.equal(LH_DOC.extractSectionText(doc, h2b.id), '第二节\n丙段');
+  // H1 是整篇，直到下一个 H1/结尾。
+  assert.equal(LH_DOC.extractSectionText(doc, h1.id), '总题\n开头\n第一节\n甲段\n甲列表\n子节\n乙段\n第二节\n丙段');
+
+  assert.equal(LH_DOC.extractSectionText(doc, 'b99-99'), '', '找不到块返回空串');
+  const para = doc.blocks.find((b) => b.type === 'paragraph');
+  assert.equal(LH_DOC.extractSectionText(doc, para.id), '', '非标题块返回空串');
+});
+
 test('大纲：按标题层级嵌套，节点指向块 id', () => {
   const doc = LH_DOC.createDoc(academic);
   const roots = doc.outline;

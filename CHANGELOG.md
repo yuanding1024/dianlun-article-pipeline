@@ -8,9 +8,10 @@
 
 ### 新增
 
-- **纯文本一键复制**：L2 段落工具条新增【复制】（只写 `block.text`），顶部「导出」旁新增【复制全文】
-  （`LH_DOC.toPlainText(doc)`：逐块取 `text`、单换行拼接、跳过 hr/空块，不带 Markdown 标记）；
-  两者都只调用 `navigator.clipboard.writeText`，不可用时退回 `execCommand('copy')`，
+- **纯文本一键复制**：L2 段落工具条新增【复制】——正文段落只写 `block.text`，标题块写
+  `LH_DOC.extractSectionText(doc, heading.id)`（标题 + 下方内容，到下一个同级/更高级标题前截断）；
+  顶部「导出」旁新增【复制全文】（`LH_DOC.toPlainText(doc)`：逐块取 `text`、单换行拼接、跳过 hr/空块，
+  不带 Markdown 标记）。两者都只调用 `navigator.clipboard.writeText`，不可用时退回 `execCommand('copy')`，
   成功后底部 Toast「已复制到剪贴板」。解决选中复制把网页背景/反色字体带进 Word 的问题。
 
 ## 阶段 12 · 2026-11-25（未发布）

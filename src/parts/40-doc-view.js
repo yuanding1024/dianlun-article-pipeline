@@ -1959,9 +1959,13 @@ function LHBlock(props) {
     else setHint(null);
   }
 
-  /** 阶段 13：只复制该块的纯文本（block.text），不带任何 HTML/CSS。 */
+  /** 阶段 13/14：标题复制整节，正文段落只复制本段；两者都只写纯文本。 */
   function copyBlock() {
-    lhCopyText(block.text || '').then(function (res) {
+    var isHeading = block.type === 'heading';
+    var text = isHeading
+      ? LH_DOC.extractSectionText(LH_L1.getDoc(), block.id)
+      : (block.text || '');
+    lhCopyText(text).then(function (res) {
       var msg = res && res.ok
         ? '已复制到剪贴板'
         : '复制失败：' + ((res && res.reason) || '未知');
@@ -2001,7 +2005,9 @@ function LHBlock(props) {
       key: 'copy',
       type: 'button',
       style: DS.toolBtn,
-      title: '复制这段纯文本（不带 HTML/CSS 样式）',
+      title: block.type === 'heading'
+        ? '复制该标题及下方所有内容（纯文本）'
+        : '复制这段纯文本（不带 HTML/CSS 样式）',
       'data-lh-copy-block': '1',
       onClick: copyBlock,
     }, '复制'));

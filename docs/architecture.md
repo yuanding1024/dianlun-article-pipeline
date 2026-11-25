@@ -81,9 +81,9 @@ Mermaid 源码 4 张图（装载面 / 编排面 / 门禁面 / 修订回环）：
 
 | 关注点 | 落点 | 机制 |
 |---|---|---|
-| 纯文本口径 | `10-doc-model.js` 的 `toPlainText(doc)` | 逐块取 `text`，块间单 `\n`，跳过 `hr`/空块；不输出 `#`、列表符、引用符或代码围栏 |
+| 纯文本口径 | `10-doc-model.js` 的 `toPlainText` / `extractSectionText` | `toPlainText` 逐块取 `text`、单 `\n`、跳过 `hr`/空块；`extractSectionText` 从标题起，到下一个同级/更高级标题前截断（含子节）；两者共用 `blockPlainText`，不输出 Markdown 标记 |
 | 剪贴板 | `40-doc-view.js` 的 `lhCopyText` | 优先 `navigator.clipboard.writeText`；不可用/被拒时退回只读 textarea + `execCommand('copy')`，永不 reject |
-| 交互 | `40-doc-view.js` | 段落工具条【复制】只写 `block.text`；顶部「导出」旁【复制全文】写 `toPlainText(doc)`；成功后底部 Toast 2 秒自动消失 |
+| 交互 | `40-doc-view.js` | 正文段落【复制】只写 `block.text`；标题【复制】写 `extractSectionText`；顶部「导出」旁【复制全文】写 `toPlainText(doc)`；成功后底部 Toast 2 秒自动消失 |
 | 样式边界 | 设计如此 | 只写字符串纯文本，不生成 `text/html`，不经过选区/`innerText`，因此不会把网页背景与反色字体带进 Word/WPS |
 
 ## v20 阶段 12 增补（Diff 态局部微调）

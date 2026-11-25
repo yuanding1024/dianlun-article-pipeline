@@ -1,4 +1,4 @@
-> 版本：v19.27.21（DSH bundle 插件）
+> 版本：v20.0.0（DSH bundle 插件）
 
 
 <a id="concepts"></a>
@@ -339,9 +339,9 @@
 
 ## 七、版本号管理（DSH 发布同步）
 
-> **发布同步流程的真源 = [`CONTRIBUTING.md`](../../../CONTRIBUTING.md)**（仓库级、不随包；含 tag → CI publish → dist-tag）。本节只留**两条运行期/维护者判据**，细节与「4 层」清单已于 v18.80.4 去重外移（`audits/去重外移-glossary-2026-10-08.md` §四——其中「18 文件版本号同步」是陈旧计数，规模以 `scripts/bump-version.mjs` 实跑为准）。
+> **发布同步流程的真源 = [`CONTRIBUTING.md`](../../../CONTRIBUTING.md)**（仓库级、不随包；含 tag → CI publish → dist-tag）。本节只留**两条运行期/维护者判据**，细节与「4 层」清单已于 v18.80.4 去重外移（`audits/去重外移-glossary-2026-10-08.md` §四——其中「18 文件版本号同步」是陈旧计数，规模以上游版本同步脚本实跑为准；该脚本属维护链，未随开源包发布）。
 > ① **版本号点位**：`package.json#version` = npm/DSH 通用真源；`SKILL.md` frontmatter `version` 是**本技能的自定义用法**——官方 frontmatter 契约只定义 `name`/`description`/`whenToUse`/`disable-model-invocation`/`user-invocable` 五键，`version` 落入 `metadata`（实测 `dsh-skill-filesystem` 原样保留、不警告、不拒绝），故**不得假定其它 DSH 组件会读它**。
-> ② **级联纪律**：改版本只改「当前版本点位」白名单形态（版本头 / frontmatter / 脚本 `version:` 契约 / README pin / docs 当前版本），**绝不改历史注解**（历史注解改写 = 篡改 changelog 语义）；判据与实现见 `scripts/bump-version.mjs` 头注释。
+> ② **级联纪律**：改版本只改「当前版本点位」白名单形态（版本头 / frontmatter / 脚本 `version:` 契约 / README pin / docs 当前版本），**绝不改历史注解**（历史注解改写 = 篡改 changelog 语义）；判据与实现见上游版本同步脚本（维护链，未随开源包发布）。
 
 ---
 

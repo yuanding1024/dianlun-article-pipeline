@@ -41,7 +41,7 @@ const exportSrc = readFileSync(new URL('../src/parts/50-export.js', import.meta.
 const api = new Function(
   '__reactStub',
   prelude + '\n' + docSrc + '\n' + l1Src + '\n' + consoleSrc + '\n' + viewSrc + '\n' + exportSrc +
-    '\nreturn { LH_DOC: LH_DOC, LH_L1: LH_L1, LH_EXPORT: LH_EXPORT, LHConsole: LHConsole, LHMainView: LHMainView, LHLanding: LHLanding, LHDocView: LHDocView, LHBlock: LHBlock, LHHistoryItem: LHHistoryItem, historyMetaText: historyMetaText, lhToolsVisible: lhToolsVisible, lhIsSaveShortcut: lhIsSaveShortcut, outlineForNav: outlineForNav, wordOverState: wordOverState, Panel: Panel };',
+    '\nreturn { LH_DOC: LH_DOC, LH_L1: LH_L1, LH_EXPORT: LH_EXPORT, LHConsole: LHConsole, LHMainView: LHMainView, LHLanding: LHLanding, LHDocView: LHDocView, LHBlock: LHBlock, LHHistoryItem: LHHistoryItem, historyMetaText: historyMetaText, lhToolsVisible: lhToolsVisible, lhIsSaveShortcut: lhIsSaveShortcut, lhIsTextEntryTarget: lhIsTextEntryTarget, outlineForNav: outlineForNav, wordOverState: wordOverState, Panel: Panel };',
 )(reactStub);
 
 /** 递归展开函数组件（假 React 不会替我们渲染），只用于断言与取文本。 */
@@ -160,7 +160,8 @@ function makeStatefulDocViewRenderer(doc, props) {
   const store = [];
   return function render() {
     let idx = 0;
-    const original = reactStub.useState;
+    const originalState = reactStub.useState;
+    const originalRef = reactStub.useRef;
     reactStub.useState = function (init) {
       const i = idx++;
       if (!(i in store)) store[i] = typeof init === 'function' ? init() : init;
@@ -168,10 +169,47 @@ function makeStatefulDocViewRenderer(doc, props) {
         store[i] = typeof value === 'function' ? value(store[i]) : value;
       }];
     };
+    // 标题直改（阶段 10）用 useRef 保存输入；必须跨渲染保持同一对象。
+    reactStub.useRef = function (value) {
+      const i = idx++;
+      if (!(i in store)) store[i] = { current: value };
+      return store[i];
+    };
     try {
       return api.LHDocView(Object.assign({ doc }, props || {}));
     } finally {
-      reactStub.useState = original;
+      reactStub.useState = originalState;
+      reactStub.useRef = originalRef;
+    }
+  };
+}
+
+/** 同一套最小 state 运行时，用于测 L2 单块的双击直改（LHBlock 自带多个 useState/useRef）。 */
+function makeStatefulBlockRenderer(block) {
+  const store = [];
+  return function render() {
+    let idx = 0;
+    const originalState = reactStub.useState;
+    const originalRef = reactStub.useRef;
+    reactStub.useState = function (init) {
+      const i = idx++;
+      if (!(i in store)) store[i] = typeof init === 'function' ? init() : init;
+      return [store[i], function (value) {
+        store[i] = typeof value === 'function' ? value(store[i]) : value;
+      }];
+    };
+    // 关键：useRef 必须像真 React 一样跨渲染保持同一个对象。
+    // 否则 draftRef 每次渲染都被重置成 prop 里的旧文本，输入内容会在提交前丢失。
+    reactStub.useRef = function (value) {
+      const i = idx++;
+      if (!(i in store)) store[i] = { current: value };
+      return store[i];
+    };
+    try {
+      return api.LHBlock({ block });
+    } finally {
+      reactStub.useState = originalState;
+      reactStub.useRef = originalRef;
     }
   };
 }
@@ -180,13 +218,14 @@ function findButton(tree, text) {
   return findNodes(tree, (n) => n.type === 'button' && textOf(n) === text)[0];
 }
 
-test('L1 控制台：首次渲染包含场景 / 语气 / 模型 / 长要求 / 设置入口', () => {
+test('L1 控制台：首次渲染包含场景 / 语气 / 模型 / 长要求 / 真实素材 / 设置入口', () => {
   const tree = api.LHConsole({});
   assert.equal(tree.type, 'div');
   const words = texts(tree).join('|');
   assert.match(words, /快速初稿/);
   assert.match(words, /生成初稿/);
   assert.match(words, /详细要求（可选，支持长文本）/);
+  assert.match(words, /真实背景\/素材（可选）/, '详细要求下方应有真实素材输入框');
   assert.match(words, /课程论文/);
   assert.match(words, /思想汇报/);
   assert.ok(findNodes(tree, (n) => n.type === 'optgroup' && n.props.label === '思政思想类').length >= 1, '场景应分组展示');
@@ -199,9 +238,17 @@ test('L1 控制台：首次渲染包含场景 / 语气 / 模型 / 长要求 / �
   assert.match(words, /⚙️ 设置/);
   assert.match(words, /切换工作台/);
   assert.match(words, /0 \/ 5000 字/);
+  assert.match(words, /0 \/ 10000 字/);
   const area = findNodes(tree, (n) => n.type === 'textarea' && n.props['aria-label'] === '详细要求')[0];
   assert.ok(area, '详细要求应是多行 textarea');
   assert.equal(area.props.maxLength, 5000);
+  const material = findNodes(tree, (n) => n.type === 'textarea' && n.props['aria-label'] === '真实背景素材')[0];
+  assert.ok(material, '真实素材应是多行 textarea');
+  assert.equal(material.props.maxLength, api.LH_L1.MAX_RAW_MATERIAL);
+  assert.equal(material.props['data-lh-raw-material'], '1');
+  // DOM 顺序：素材框必须排在详细要求之后（用户是先写要求、后补事实）。
+  const textareas = findNodes(tree, (n) => n.type === 'textarea');
+  assert.ok(textareas.indexOf(material) > textareas.indexOf(area));
 });
 
 test('新手引导：首次打开弹三步卡片，点「开始使用」后写 localStorage 不再弹', () => {
@@ -565,6 +612,140 @@ test('L2 diff：红删/绿增，拒绝丢弃、接受写回，撤销按钮与 Ct
   }
 });
 
+test('L2 双击直改：编辑态收起工具条，Ctrl+Enter / blur / Esc 都能写回，标题同步大纲', () => {
+  api.LH_L1.clearDoc();
+  api.LH_L1.resetAllEdits();
+  const doc = api.LH_L1.makeDoc(
+    '# 标题\n\n## 旧小节\n\n原文段落。\n\n第二段。',
+    { topic: '题目' },
+  );
+  api.LH_L1.setDoc(doc, { autosave: false });
+  const p = doc.blocks.find((b) => b.type === 'paragraph' && b.text === '原文段落。');
+  const p2 = doc.blocks.find((b) => b.type === 'paragraph' && b.text === '第二段。');
+  const h2 = doc.blocks.find((b) => b.type === 'heading' && b.level === 2);
+
+  // 双击进入编辑：工具条/撤销让位，输入框出现且预填原文。
+  const render = makeStatefulBlockRenderer(p);
+  let tree = render();
+  assert.equal(tree.props['data-lh-editing'], '0');
+  assert.ok(findNodes(tree, (n) => n.props && n.props.role === 'toolbar').length >= 1, '平时工具条常驻 DOM（隐藏）');
+  assert.equal(typeof tree.props.onDoubleClick, 'function', '每个块都应支持双击');
+  tree.props.onDoubleClick({ preventDefault() {} });
+  tree = render();
+  assert.equal(tree.props['data-lh-editing'], '1', '双击后进入编辑态');
+  assert.equal(findNodes(tree, (n) => n.props && n.props.role === 'toolbar').length, 0, '编辑态必须收起工具条');
+  assert.equal(findNodes(tree, (n) => n.type === 'button' && textOf(n) === '撤销').length, 0, '编辑态收起撤销按钮');
+  let input = findNodes(tree, (n) => n.props && n.props['data-lh-edit-input'] === p.id)[0];
+  assert.ok(input, '编辑态应渲染 textarea');
+  assert.equal(input.type, 'textarea');
+  assert.equal(input.props.value, '原文段落。', '编辑框预填原文');
+  assert.equal(input.props.autoFocus, true, '进入编辑态应把光标放进去');
+  assert.equal(findNodes(tree, (n) => n.type === 'p').length, 0, '编辑态不应同时渲染原段落标签');
+
+  // 改字 → Ctrl+Enter 提交：text/rev/history 更新，旧文本入 undo 栈。
+  input.props.onChange({ target: { value: '直接改过的文字。' } });
+  tree = render();
+  input = findNodes(tree, (n) => n.props && n.props['data-lh-edit-input'] === p.id)[0];
+  assert.equal(input.props.value, '直接改过的文字。');
+  let prevented = 0;
+  input.props.onKeyDown({
+    key: 'Enter', ctrlKey: true,
+    preventDefault() { prevented += 1; },
+    stopPropagation() {},
+  });
+  assert.equal(prevented, 1, 'Ctrl+Enter 应 preventDefault');
+  const after = api.LH_L1.getDoc().blocks.find((b) => b.id === p.id);
+  assert.equal(after.text, '直接改过的文字。');
+  assert.equal(after.rev, 1, '直改也要 rev+1');
+  assert.equal(after.history.length, 1);
+  assert.equal(after.history[0].op, 'manual');
+  assert.equal(api.LH_L1.getUndoStack(p.id).length, 1);
+  assert.equal(api.LH_L1.getUndoStack(p.id)[0].text, '原文段落。', '旧文本必须进撤销栈');
+
+  // 重新渲染整页：正文是改后文字，工具条回归。
+  let view = api.LHDocView({ doc: api.LH_L1.getDoc() });
+  assert.match(texts(view).join('|'), /直接改过的文字/);
+  assert.ok(findNodes(view, (n) => n.props && n.props.role === 'toolbar').length >= 1);
+
+  // 标题直改：左侧大纲（doc.outline → navEntries）必须同步新文字。
+  const h2Now = api.LH_L1.getDoc().blocks.find((b) => b.id === h2.id);
+  const renderHeading = makeStatefulBlockRenderer(h2Now);
+  let hTree = renderHeading();
+  hTree.props.onDoubleClick({ preventDefault() {} });
+  hTree = renderHeading();
+  let hInput = findNodes(hTree, (n) => n.props && n.props['data-lh-edit-input'] === h2.id)[0];
+  hInput.props.onChange({ target: { value: '新小节' } });
+  hTree = renderHeading();
+  hInput = findNodes(hTree, (n) => n.props && n.props['data-lh-edit-input'] === h2.id)[0];
+  hInput.props.onKeyDown({ key: 'Enter', ctrlKey: true, preventDefault() {}, stopPropagation() {} });
+  const outlineTitles = api.LH_DOC.flattenOutline(api.LH_L1.getDoc().outline).map((n) => n.title);
+  assert.ok(outlineTitles.includes('新小节'), '标题直改后 outline 必须重建，实际：' + outlineTitles.join('|'));
+  view = api.LHDocView({ doc: api.LH_L1.getDoc() });
+  const outlineButtons = findNodes(view, (n) => n.type === 'button' && n.props['data-outline-for']);
+  assert.ok(outlineButtons.some((b) => textOf(b) === '新小节'), '左侧大纲文字应同步更新');
+  assert.ok(!outlineButtons.some((b) => textOf(b) === '旧小节'));
+
+  // blur 提交：第二段改完直接失焦。
+  const p2Now = api.LH_L1.getDoc().blocks.find((b) => b.id === p2.id);
+  const renderP2 = makeStatefulBlockRenderer(p2Now);
+  let p2Tree = renderP2();
+  p2Tree.props.onDoubleClick({ preventDefault() {} });
+  p2Tree = renderP2();
+  let p2Input = findNodes(p2Tree, (n) => n.props && n.props['data-lh-edit-input'] === p2.id)[0];
+  p2Input.props.onChange({ target: { value: '失焦写回的第二段。' } });
+  p2Tree = renderP2();
+  p2Input = findNodes(p2Tree, (n) => n.props && n.props['data-lh-edit-input'] === p2.id)[0];
+  p2Input.props.onBlur();
+  assert.equal(api.LH_L1.getDoc().blocks.find((b) => b.id === p2.id).text, '失焦写回的第二段。');
+  assert.equal(api.LH_L1.getUndoStack(p2.id).length, 1);
+
+  // Esc 退出同样提交（所有修改都可被 Ctrl+Z 回退，不存在「悄悄吞掉」）。
+  const renderP2b = makeStatefulBlockRenderer(api.LH_L1.getDoc().blocks.find((b) => b.id === p2.id));
+  let p2bTree = renderP2b();
+  p2bTree.props.onDoubleClick({ preventDefault() {} });
+  p2bTree = renderP2b();
+  let p2bInput = findNodes(p2bTree, (n) => n.props && n.props['data-lh-edit-input'] === p2.id)[0];
+  p2bInput.props.onChange({ target: { value: 'Esc 写回的第二段。' } });
+  p2bTree = renderP2b();
+  p2bInput = findNodes(p2bTree, (n) => n.props && n.props['data-lh-edit-input'] === p2.id)[0];
+  p2bInput.props.onKeyDown({ key: 'Escape', preventDefault() {}, stopPropagation() {} });
+  assert.equal(api.LH_L1.getDoc().blocks.find((b) => b.id === p2.id).text, 'Esc 写回的第二段。');
+
+  // 根节点 Ctrl+Z 能回退最近一次直改（复用阶段 5 的撤销栈）。
+  const root = findNodes(view, (n) => n.props && typeof n.props.onKeyDown === 'function')[0];
+  root.props.onKeyDown({ ctrlKey: true, shiftKey: false, key: 'z', preventDefault() {} });
+  assert.equal(api.LH_L1.getDoc().blocks.find((b) => b.id === p2.id).text, '失焦写回的第二段。');
+
+  // H1（头部标题）也能双击直改：doc.title、H1 块与 outline 三者同步。
+  const titleRender = makeStatefulDocViewRenderer(api.LH_L1.getDoc());
+  let titleTree = titleRender();
+  const h1El = findNodes(titleTree, (n) => n.type === 'h1')[0];
+  assert.ok(h1El, '头部应有 H1 标题');
+  assert.equal(typeof h1El.props.onDoubleClick, 'function', '标题应可双击直改');
+  h1El.props.onDoubleClick({ preventDefault() {} });
+  titleTree = titleRender();
+  let titleInput = findNodes(titleTree, (n) => n.props && n.props['data-lh-title-input'])[0];
+  assert.ok(titleInput, '双击标题后应出现输入框');
+  assert.equal(titleInput.props.value, '标题');
+  titleInput.props.onChange({ target: { value: '改过的总标题' } });
+  titleTree = titleRender();
+  titleInput = findNodes(titleTree, (n) => n.props && n.props['data-lh-title-input'])[0];
+  titleInput.props.onKeyDown({ key: 'Enter', preventDefault() {}, stopPropagation() {} });
+  assert.equal(api.LH_L1.getDoc().title, '改过的总标题', 'H1 直改必须同步 doc.title');
+  const h1Block = api.LH_L1.getDoc().blocks.find((b) => b.type === 'heading' && b.level === 1);
+  assert.equal(h1Block.text, '改过的总标题');
+  assert.ok(api.LH_DOC.flattenOutline(api.LH_L1.getDoc().outline).some((n) => n.title === '改过的总标题'));
+
+  // 焦点在 textarea 里时根节点不抢 Ctrl+Z（否则会把整段换掉）。
+  assert.equal(api.lhIsTextEntryTarget({ tagName: 'TEXTAREA' }), true);
+  assert.equal(api.lhIsTextEntryTarget({ tagName: 'input' }), true);
+  assert.equal(api.lhIsTextEntryTarget({ tagName: 'DIV', isContentEditable: true }), true);
+  assert.equal(api.lhIsTextEntryTarget({ tagName: 'DIV' }), false);
+
+  api.LH_L1.resetAllEdits();
+  api.LH_L1.clearDoc();
+});
+
 test('大纲口径：单 H1 只留子节；多 H1 跳过首个并把它的子节提升为根', () => {
   const single = [{ id: 'o1', blockId: 'b1-0', level: 1, title: '总题', children: [
     { id: 'o2', blockId: 'b2-0', level: 2, title: '一', children: [] },
@@ -685,6 +866,48 @@ test('L1 中央形态：生成完成会通知父级切回预览台，并落 Bloc
     const doc = api.LH_L1.getDoc();
     assert.ok(doc, '生成完成必须落 Block 文档');
     assert.equal(doc.title, '标题');
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const cleanup of effectCleanups.splice(0)) { try { cleanup(); } catch { /* noop */ } }
+    api.LH_L1.clearDoc();
+    api.LH_L1.saveCfg(api.LH_L1.defaults());
+  }
+});
+
+test('L1 真实素材：输入写进 cfg 与 /draft 请求，落稿 meta.rawMaterial 保留', async () => {
+  api.LH_L1.clearDoc();
+  api.LH_L1.grantConsent();
+  api.LH_L1.saveCfg(Object.assign(api.LH_L1.defaults(), { topic: '团日活动总结' }));
+  const originalFetch = globalThis.fetch;
+  const material = '3 月 5 日在一教 302 举办团日活动，到场 42 人；班长发言提到「参与感比奖品重要」。';
+  let draftBody = null;
+  try {
+    globalThis.fetch = async (url, init) => {
+      if (String(url).indexOf('/lunheng-edit/draft') >= 0) draftBody = JSON.parse(init.body);
+      return sseResponse([
+        'event: start\ndata: {"kind":"draft"}\n\n',
+        'event: done\ndata: ' + JSON.stringify({ kind: 'draft', text: '# 团日活动总结\n\n正文。' }) + '\n\n',
+      ]);
+    };
+    effectCleanups.length = 0;
+    const render = makeStatefulConsoleRenderer({ mode: 'main' });
+    let tree = render();
+    const area = findNodes(tree, (n) => n.type === 'textarea' && n.props['aria-label'] === '真实背景素材')[0];
+    assert.ok(area, '应有真实素材输入框');
+    area.props.onChange({ target: { value: material } });
+
+    // 输入立即写进 L1 配置（localStorage），刷新后表单还在。
+    assert.equal(api.LH_L1.loadCfg().rawMaterial, material);
+    tree = render();
+    const area2 = findNodes(tree, (n) => n.type === 'textarea' && n.props['aria-label'] === '真实背景素材')[0];
+    assert.equal(area2.props.value, material, '受控 textarea 必须回显');
+    assert.match(texts(tree).join('|'), /10000 字/);
+
+    findButton(tree, '生成初稿').props.onClick();
+    await waitFor(() => draftBody !== null, 'draft 请求');
+    assert.equal(draftBody.rawMaterial, material, '素材必须随 /draft 上行');
+    await waitFor(() => api.LH_L1.getDoc() && api.LH_L1.getDoc().title === '团日活动总结', '生成完成');
+    assert.equal(api.LH_L1.getDoc().meta.rawMaterial, material, '素材必须落在 doc.meta，历史稿才带得回来');
   } finally {
     globalThis.fetch = originalFetch;
     for (const cleanup of effectCleanups.splice(0)) { try { cleanup(); } catch { /* noop */ } }

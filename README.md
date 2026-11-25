@@ -3,7 +3,9 @@
 > A long-form Chinese writing workbench on top of [DeepSeek Harness](https://github.com/deepseek-ai) (DSH):
 > **from one sentence of a topic to a draft rewritten twenty times — all on your own machine.**
 
-**English** (this file) ｜ [中文](README-zh.md) ｜ [Español](README-es.md) ｜ [Português](README-pt.md) ｜ [हिन्दी](README-hi.md)
+> 版本：v20.0.0（DSH bundle 插件）
+
+> 🌐 **English** (this file) ｜ [中文](README-zh.md) ｜ [Español](README-es.md) ｜ [Português](README-pt.md) ｜ [हिन्दी](README-hi.md)
 
 Lunheng started as a **9-role deep-writing pipeline** (topic → retrieval → analysis → drafting → critique →
 audit → revision → figures → final check). v20 adds a **two-stage workbench** on top of it: generate a first
@@ -18,7 +20,9 @@ every character you edit in the UI lands back on disk as a Markdown file.
 |---|---|---|
 | 🚀 | **Two-stage flow** | L1 "quick draft" fills a form and streams a draft; L2 "preview desk" opens in place for line-by-line polish — no jumping, no copy-paste |
 | 🩺 | **Paragraph surgery** | Hover any paragraph →【expand / condense / academic / rewrite】; review the red/green diff before accepting or rejecting |
-| ↩️ | **Undo everything** | Every accept is a snapshot; 20-step undo stack, via Ctrl/Cmd+Z or the toolbar button |
+| ✏️ | **Inline editing** | Double-click any paragraph to type directly; Ctrl+Enter / Esc / blur saves, Ctrl+Z undoes |
+| 🎯 | **Real background material** | Paste the actual event flow, interview quotes or must-appear facts; the model writes from them instead of inventing |
+| ↩️ | **Undo everything** | Every accept or inline edit is a snapshot; 20-step undo stack, via Ctrl/Cmd+Z or the toolbar button |
 | 🔑 | **Bring your own key** | DeepSeek or Kimi; the key is written only to `~/.dsh/lunheng/credentials.json`, never echoed, never logged |
 | 💾 | **Local autosave** | Debounced 2-second save to `run/<project>/doc.json`; the history list switches back to any earlier draft |
 | 📤 | **Four export formats** | Word / PDF / Markdown / TXT — ready to hand in |
@@ -104,7 +108,7 @@ relative paths.
 
 ## Acknowledgements
 
-Built on **lunheng-article-pipeline 19.27.21**, MIT-licensed, by 左运来 ([@zuoyunlai](https://github.com/zuoyunlai)).
+Built on the earlier **lunheng-article-pipeline** project (MIT-licensed, by 左运来 ([@zuoyunlai](https://github.com/zuoyunlai))).
 The v20 workbench (two-stage UI), BYOK model bridge, local document store and multi-format export extend that
 baseline; the original copyright notice is retained in [`LICENSE`](LICENSE).
 

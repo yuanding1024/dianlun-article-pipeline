@@ -90,6 +90,9 @@ var LH_L1 = (function () {
   ];
 
   var MAX_REQUIREMENTS = 5000;
+  // 阶段 10：真实背景素材可能是一段访谈记录/活动流水，给得比「详细要求」宽一倍；
+  // 仍必须有上限，否则整段粘进来会撞宿主 512 KB 的请求体护栏。
+  var MAX_RAW_MATERIAL = 10000;
   var MIN_WORDS = 300;
   var MAX_WORDS = 20000;
 
@@ -154,7 +157,15 @@ var LH_L1 = (function () {
   }
 
   function defaults() {
-    return { scenario: 'course', tone: DEFAULT_TONE, model: DEFAULT_MODEL, topic: '', words: 3000, requirements: '' };
+    return {
+      scenario: 'course',
+      tone: DEFAULT_TONE,
+      model: DEFAULT_MODEL,
+      topic: '',
+      words: 3000,
+      requirements: '',
+      rawMaterial: '',
+    };
   }
 
   function loadCfg() {
@@ -171,6 +182,7 @@ var LH_L1 = (function () {
       var words = Number(parsed.words);
       if (Number.isFinite(words)) cfg.words = Math.min(MAX_WORDS, Math.max(MIN_WORDS, Math.round(words)));
       if (typeof parsed.requirements === 'string') cfg.requirements = parsed.requirements.slice(0, MAX_REQUIREMENTS);
+      if (typeof parsed.rawMaterial === 'string') cfg.rawMaterial = parsed.rawMaterial.slice(0, MAX_RAW_MATERIAL);
     } catch { /* 坏存档：回落默认，不阻断 UI */ }
     return cfg;
   }
@@ -184,6 +196,7 @@ var LH_L1 = (function () {
         topic: String(cfg.topic || '').slice(0, 200),
         words: Number(cfg.words) || 3000,
         requirements: String(cfg.requirements || '').slice(0, MAX_REQUIREMENTS),
+        rawMaterial: String(cfg.rawMaterial || '').slice(0, MAX_RAW_MATERIAL),
       }));
     } catch { /* noop */ }
   }
@@ -221,6 +234,8 @@ var LH_L1 = (function () {
     if (!Number.isInteger(words) || words < MIN_WORDS || words > MAX_WORDS) return '字数需在 ' + MIN_WORDS + '–' + MAX_WORDS + ' 之间';
     var reqChars = Array.from(String(cfg.requirements || '')).length;
     if (reqChars > MAX_REQUIREMENTS) return '详细要求不要超过 ' + MAX_REQUIREMENTS + ' 字';
+    var rawChars = Array.from(String(cfg.rawMaterial || '')).length;
+    if (rawChars > MAX_RAW_MATERIAL) return '真实背景素材不要超过 ' + MAX_RAW_MATERIAL + ' 字';
     return null;
   }
 
@@ -232,6 +247,7 @@ var LH_L1 = (function () {
       topic: String(cfg.topic || '').trim(),
       words: Number(cfg.words),
       requirements: String(cfg.requirements || '').trim(),
+      rawMaterial: String(cfg.rawMaterial || '').trim(),
     };
   }
 
@@ -287,6 +303,7 @@ var LH_L1 = (function () {
       tone: meta.tone || '',
       model: meta.model || '',
       requirements: String(meta.requirements || ''),
+      rawMaterial: String(meta.rawMaterial || ''),
       words: Number(meta.words) || 0,
       lang: 'zh',
       updatedAt: Date.now(),
@@ -347,6 +364,7 @@ var LH_L1 = (function () {
       tone: 'plain',
       model: modelByCode(meta.model) ? meta.model : loadCfg().model,
       requirements: '',
+      rawMaterial: '', // 导入稿没有「生成时的素材」；不要从 L1 表单偷偷带进来
       words: 0,
       lang: 'zh',
       updatedAt: Date.now(),
@@ -1125,6 +1143,59 @@ var LH_L1 = (function () {
     return undoBlock(s, bestId);
   }
 
+  /**
+   * 阶段 10：正文块「双击直接编辑」的写回入口。
+   *
+   * 与 acceptEdit 的区别：这里没有 diff、没有模型参与，用户敲的就是最终文本。
+   * 但写回口径必须和「接受模型改写」完全一致：
+   *   · `LH_DOC.applyBlockEdit` 负责 rev+1、history、标题的 outline 重建；
+   *   · 旧文本压进 `undo[blockId]`，`Ctrl+Z` / 块右上角「撤销」都能回退；
+   *   · 清掉该块残留的 diff/stream 状态，避免改完还挂着一份旧 diff 覆盖正文。
+   *
+   * 兼容旧调用：`manualEdit(blockId, newText)`（单块、模块 store）。
+   * 新调用：`manualEdit(state, blockId, newText)`，返回 `{ok, state, blockId, changed}`。
+   * 文本没变化时返回 `changed:false`，**不清 diff**（双击看一眼又退出，不该丢模型结果）。
+   */
+  function manualEdit(stateOrBlockId, maybeBlockId, maybeText) {
+    var legacy = maybeText === undefined;
+    var state = legacy ? sessionState() : ensureSession(stateOrBlockId);
+    var idRaw = legacy ? stateOrBlockId : maybeBlockId;
+    var textRaw = legacy ? maybeBlockId : maybeText;
+    var id = String(idRaw == null ? '' : idRaw);
+    var nextText = String(textRaw == null ? '' : textRaw);
+
+    var idx = LH_DOC.findBlockIndex(state.doc, id);
+    if (idx < 0) return { ok: false, reason: 'no-block', message: '找不到块 ' + id, state: state };
+    var block = state.doc.blocks[idx];
+    if (nextText === block.text) {
+      return { ok: true, state: state, blockId: id, changed: false };
+    }
+
+    var next = LH_DOC.applyBlockEdit(state.doc, id, nextText, { op: 'manual', src: 'user' });
+    var snapshot = {
+      text: block.text,
+      ts: Date.now(),
+      op: 'manual',
+      from: block.text,
+      to: nextText,
+    };
+    var stack = (state.undo[id] || []).concat([snapshot]);
+    if (stack.length > UNDO_LIMIT) stack = stack.slice(stack.length - UNDO_LIMIT);
+    state.undo[id] = stack;
+    state.doc = next;
+
+    // 清掉该块残留的 diff/在途流；其它块的状态与撤销栈保持不动。
+    if (state.edits === editStates) clearEdit(id);
+    else if (state.edits[id]) delete state.edits[id];
+
+    if (legacy) {
+      currentDoc = next;
+      saveDoc(currentDoc);
+      emit();
+    }
+    return { ok: true, state: state, blockId: id, changed: true, snapshot: snapshot };
+  }
+
   /** UI 把 accept/undo 返回的 state.undo 存回模块（与模块同引用时也发一次通知刷新按钮）。 */
   function setUndo(undo) {
     undoStacks = undo && typeof undo === 'object' ? undo : Object.create(null);
@@ -1171,6 +1242,7 @@ var LH_L1 = (function () {
     MIN_WORDS: MIN_WORDS,
     MAX_WORDS: MAX_WORDS,
     MAX_REQUIREMENTS: MAX_REQUIREMENTS,
+    MAX_RAW_MATERIAL: MAX_RAW_MATERIAL,
     MAX_IMPORT_CHARS: MAX_IMPORT_CHARS,
     PANEL_KEY: PANEL_KEY,
     LS_CFG: LS_CFG,
@@ -1236,6 +1308,8 @@ var LH_L1 = (function () {
     UNDO_LIMIT: UNDO_LIMIT,
     undoBlock: undoBlock,
     undoLast: undoLast,
+    // 阶段 10：双击直改（无模型参与，口径与接受改写一致）
+    manualEdit: manualEdit,
     getState: getState,
     setUndo: setUndo,
     getUndo: getUndo,

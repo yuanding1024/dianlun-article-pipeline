@@ -3,7 +3,9 @@
 > 一个跑在 [DeepSeek Harness](https://github.com/deepseek-ai)（DSH）上的中文长文工作台：
 > **从一句题目到一篇改了 20 遍的稿子，全程在你自己的机器上完成。**
 
-[English](README.md) ｜ **中文**（本文件）｜ [Español](README-es.md) ｜ [Português](README-pt.md) ｜ [हिन्दी](README-hi.md)
+> 版本：v20.0.0（DSH bundle 插件）
+
+> 🌐 [English](README.md) ｜ **中文**（本文件）｜ [Español](README-es.md) ｜ [Português](README-pt.md) ｜ [हिन्दी](README-hi.md)
 
 论衡最初是一条「9 角色深度长文流水线」（定题 → 检索 → 分析 → 写作 → 批判 → 审计 → 修订 → 配图 → 终检）。
 v20 在它之上加了一层**两级火箭工作台**：先一键出初稿，再逐段做手术。两者共用同一份 Block 文档模型，
@@ -17,7 +19,9 @@ v20 在它之上加了一层**两级火箭工作台**：先一键出初稿，再
 |---|---|---|
 | 🚀 | **两级火箭** | L1「快速初稿」填表即出稿；L2「预览台」原地切过来逐段精修，不跳转、不复制粘贴 |
 | 🩺 | **段落手术** | 悬停任意段落 →【扩写 / 精简 / 学术化 / 重写】，先看红绿 Diff 再决定接受或拒绝 |
-| ↩️ | **改错了能退** | 每次接受都是一份快照，撤销栈 20 步，Ctrl/Cmd+Z 与右上角按钮都行 |
+| ✏️ | **段落直改** | 双击任意段落直接敲键盘；Ctrl+Enter / Esc / 失焦保存，Ctrl+Z 可回退 |
+| 🎯 | **真实背景素材** | 粘贴真实活动流程、访谈原话或必须出现的事实，模型据此写作、不凭空编造 |
+| ↩️ | **改错了能退** | 每次接受或直改都是一份快照，撤销栈 20 步，Ctrl/Cmd+Z 与右上角按钮都行 |
 | 🔑 | **自带 Key（BYOK）** | DeepSeek / Kimi 任选，Key 只写本机 `~/.dsh/lunheng/credentials.json`，不回显、不进日志 |
 | 💾 | **本地自动存盘** | 每 2 秒防抖落盘到 `run/<项目>/doc.json`，左侧历史文稿随时切回旧稿 |
 | 📤 | **四格式导出** | Word / PDF / Markdown / TXT，作业直接交 |
@@ -99,7 +103,7 @@ node --test --test-isolation=none "tests/*.test.mjs"
 
 ## 致谢
 
-本项目基于 **lunheng-article-pipeline 19.27.21**（MIT License，原作者 左运来 /
+本项目基于 **lunheng-article-pipeline** 项目（MIT License，原作者 左运来 /
 [@zuoyunlai](https://github.com/zuoyunlai)）构建。v20 的两级工作台、BYOK 模型桥、本地文稿仓库与
 多格式导出均在其基线上扩展，原始版权声明保留于 [`LICENSE`](LICENSE)。
 

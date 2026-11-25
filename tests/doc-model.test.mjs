@@ -218,6 +218,36 @@ test('编辑：改标题会同步刷新大纲；无变化时返回原对象', ()
   assert.ok(titles.includes('新的小节名'));
   assert.ok(!titles.includes('小节'));
   assert.equal(LH_DOC.applyBlockEdit(doc, h2.id, h2.text), doc);
+
+  // H1 同时是 doc.title：改 H1 必须把头部标题一起改掉。
+  const h1 = doc.blocks.find((b) => b.type === 'heading' && b.level === 1);
+  const nextH1 = LH_DOC.applyBlockEdit(doc, h1.id, '新的总标题');
+  assert.equal(nextH1.title, '新的总标题');
+  assert.ok(LH_DOC.flattenOutline(nextH1.outline).some((n) => n.title === '新的总标题'));
+});
+
+test('编辑：code/table/raw 的 raw 与 text 同步，序列化不会输出旧内容', () => {
+  const doc = LH_DOC.createDoc(
+    '# 标题\n\n```js\nconsole.log(1)\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n[^1]: 旧注释',
+  );
+  const code = doc.blocks.find((b) => b.type === 'code');
+  const table = doc.blocks.find((b) => b.type === 'table');
+  const raw = doc.blocks.find((b) => b.type === 'raw');
+  assert.ok(code && table && raw);
+
+  const nextCode = LH_DOC.applyBlockEdit(doc, code.id, '```js\nconsole.log(2)\n```');
+  const codeBlock = LH_DOC.findBlock(nextCode, code.id);
+  assert.equal(codeBlock.raw, codeBlock.text, 'code 的 raw 必须跟着 text 改，否则导出读旧 raw');
+  assert.match(LH_DOC.serializeDoc(nextCode), /console\.log\(2\)/);
+  assert.doesNotMatch(LH_DOC.serializeDoc(nextCode), /console\.log\(1\)/);
+
+  const nextTable = LH_DOC.applyBlockEdit(nextCode, table.id, '| a | b |\n|---|---|\n| 3 | 4 |');
+  assert.match(LH_DOC.serializeDoc(nextTable), /\| 3 \| 4 \|/);
+  assert.doesNotMatch(LH_DOC.serializeDoc(nextTable), /\| 1 \| 2 \|/);
+
+  const nextRaw = LH_DOC.applyBlockEdit(nextTable, raw.id, '[^1]: 新注释');
+  assert.match(LH_DOC.serializeDoc(nextRaw), /新注释/);
+  assert.doesNotMatch(LH_DOC.serializeDoc(nextRaw), /旧注释/);
 });
 
 test('编辑：未知块 id 抛错', () => {

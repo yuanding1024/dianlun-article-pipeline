@@ -1,4 +1,4 @@
-> 版本：v19.27.21（DSH bundle 插件）
+> 版本：v20.0.0（DSH bundle 插件）
 
 # AGENTS.md — 论文流水线操作手册
 
@@ -8,7 +8,7 @@
 
 > **清单真源 = `SKILL.md` §启动清单 与 §⚡ 启动速查表**——本处**不再复述**（v18.2.2 收敛：旧版此处复述，构成同一事实两处维护，只要还复述就会再漂）。**改启动清单只改 `SKILL.md`**。
 
-> **包形态**：包根 = `package.json`（`main` → `lib/index.js` 入口；`dsh.bundle.patch` → `cordis.patch.yml`）+ `lib/` + `skills/`。**`cordis.patch.yml` 里那行自注册条目不可删**——loader 靠它按包名 import 入口，删了就静默不注册。两种部署：① `dsh plugin add` 装 bundle；② 把 `skills/lunheng-article-pipeline/` 复制到任一 skill 根（项目级 rank 100 / 用户级 rank 400）。**包面自检**：`STRICT_WARN=1 node scripts/plugin-surface-check.mjs`（**目标 0 fail / 0 warn**；内部转述官方 `dsh-plugin-dev check` 14 项）+ `node --test "tests/**/*.test.mjs" "skills/*/tests/**/*.test.mjs"`（**两个 glob 都要**——内嵌子技能的用例只在后一个里）。**逐项清单与官方契约见 [`references/maintainers.md`](references/maintainers.md) §八**。
+> **包形态**：包根 = `package.json`（`main` → `lib/index.js` 入口；`dsh.bundle.patch` → `cordis.patch.yml`）+ `lib/` + `skills/`。**`cordis.patch.yml` 里那行自注册条目不可删**——loader 靠它按包名 import 入口，删了就静默不注册。两种部署：① `dsh plugin add` 装 bundle；② 把 `skills/lunheng-article-pipeline/` 复制到任一 skill 根（项目级 rank 100 / 用户级 rank 400）。**包面自检**：官方 `dsh-plugin-dev check`（需 `npx`/`dlx`，14 项；**目标 0 fail / 0 warn**）+ `node --test "tests/**/*.test.mjs" "skills/*/tests/**/*.test.mjs"`（**两个 glob 都要**——内嵌子技能的用例只在后一个里）。**逐项清单与官方契约见 [`references/maintainers.md`](references/maintainers.md) §八**。
 
 ## 流水线协议
 
@@ -51,9 +51,7 @@
 5. **改动位置（v18.0.1 新增，教训 #153）**：机制 / 角色卡 / 脚本 / 模板的改动**一律在真源仓库里做**（`<repo>/skills/lunheng-article-pipeline/`——那里才有 `tests/` 与仓库门，真源 = `CONTRIBUTING.md`），四道门全绿、提交之后再同步到部署镜像（项目技能根 `.dsh/skills/<name>/` 或用户技能根）。**不要反过来**：镜像不含 `tests/`，在镜像上改完再回流 = 跳过契约验证（实例：镜像自测全绿，合入仓库后 18 个用例红）。**判据：实现与测试同居的目录才是真源**。镜像里不得出现 `package.json` / `cordis.patch.yml` / `docs` / `examples` / `.git` / `lib` / 包级 README / `*.tgz`（`consistency-check` 规则⑨ 判 P1 污染）。
 6. **验证**：本修改走完后必 `grep` 关键词 + 结构性 grep（如本手册的「## 交接报告」所有角色卡齐整性）；改论衡机制/文档后额外跑**门 1-4 + 回归测试**（命令真源 = `CONTRIBUTING.md` §2；**此处只列命令，不另立清单**）：
    - `node skills/lunheng-article-pipeline/scripts/consistency-check.mjs` —— 门 1/4 文档一致性（**规则表见脚本头注释**，此处不抄数字；**exit 0 才提交**）
-   - `STRICT_WARN=1 node scripts/plugin-surface-check.mjs` —— 门 2/4 打包面静态门（内部调用官方 `dsh-plugin-dev check`（14 项）；**warn 也阻塞**）
-   - `node scripts/repo-hygiene-check.mjs` —— 门 3/4 机械卫生门
-   - `node scripts/pack-smoke.mjs` —— 门 4/4 打包产物冒烟（npm pack → 解包 → 入口 apply）
+   - 门 2–4（打包面静态检查 / 机械卫生 / 打包产物冒烟）属上游维护链，**未随开源包发布**；本地用 `node --test "tests/**/*.test.mjs"` + `node tests/bundle-smoke.mjs` 覆盖等价回归
    - `node --test "tests/**/*.test.mjs" "skills/*/tests/**/*.test.mjs"` —— 回归测试（**两个 glob 都要**，内嵌子技能用例只在后一个里；改脚本输出契约 / `cordis.patch.yml` / `package.json` 时**必跑**）
    > **受限会话（DSH `workspace-write` 沙箱）降级跑法**：门 2 需从 registry 解析 CLI、门 4 需 `npm pack`、默认 `node --test` 由 runner 派生进程——三者禁命名管道时 fail-closed（`spawnSync … EPERM`），**是环境限制不是缺陷**。测试改用 `npm run test:no-isolation`；两处结论不一致时**以 CI 为准**。
    > **维护期固定动作**（布局探测 / 改规范时登记对照表 / 收口批 `closeout-verify` / 发版前 `no-write-check` / 词预算门 / 跑门前清 staging / 仓库级打包面 CI）——**逐条判据与原理见 [`references/maintainers.md`](references/maintainers.md) §十四**（v18.86.0 常驻集真外移：本节七条长说明逐字迁入该节，原位只留本条指针）。
@@ -63,7 +61,7 @@
 
 ## 开发参考资料（维护者向，v18.22.1 CTX-2 已整体外移）
 
-> **单一真源 = [`references/maintainers.md`](references/maintainers.md) §八**——官方资料入口、机械层（官方 `dsh-plugin-dev check` 14 项 / `verify` / `new`：**需 `npx`/`dlx` 从 registry 获取，本仓不内置；等价门 = `scripts/plugin-surface-check.mjs`**）、冲突裁决顺序（官方 > 本包 > 其他）、何时必须查官方资料、刻意偏离、仓库级打包面清单，全在该节。
+> **单一真源 = [`references/maintainers.md`](references/maintainers.md) §八**——官方资料入口、机械层（官方 `dsh-plugin-dev check` 14 项 / `verify` / `new`：**需 `npx`/`dlx` 从 registry 获取，本仓不内置；等价门 = 官方 `dsh-plugin-dev check`**）、冲突裁决顺序（官方 > 本包 > 其他）、何时必须查官方资料、刻意偏离、仓库级打包面清单，全在该节。
 >
 > **判据（主人 2026-09-11 指示）**：凡涉及**包形态、插件契约、服务/事件、工具注册、打包发布、官方文档规范**的改动，**先查官方资料再动手**——不得凭记忆、也不得凭本包既有写法推断。
 >

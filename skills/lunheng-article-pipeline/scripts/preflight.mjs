@@ -18,6 +18,7 @@ import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { installExitGuard, requireExistingDir } from './_lib/exit-guard.mjs'
+import { packageVersionTag } from './_lib/pkg-version.mjs'
 
 installExitGuard()
 
@@ -128,7 +129,7 @@ if (charCount === null) charCount = { unavailable: true, reason: `count-chars æœ
 cleanup()
 
 const result = {
-  preflight: 'v19.27.21',
+  preflight: packageVersionTag(),
   draft: { path: draftPath, name: basename(draftPath), sha256_8: sha8, bytes: Buffer.byteLength(text) },
   gateContract,
   bundle,

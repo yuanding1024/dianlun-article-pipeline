@@ -71,9 +71,20 @@ Mermaid 源码 4 张图（装载面 / 编排面 / 门禁面 / 修订回环）：
 | `lib/panel.mjs` **运行面板（只读 HTTP 读面）** | 在宿主 `ctx.webServer` 上挂 `prefix` 路由 `/lunheng-panel/*`：`/ping`、`/plugin-info`（插件详情只读信息面）、`/projects`、`/snapshot`、`/file`（只读下载项目内产物）、`/events`（SSE） | **开**（v18.93.0 起「装完即用」） | `Config.panel: false` 或 `LUNHENG_PANEL=0` |
 | `lib/edit.mjs` **模型桥（v20 阶段 2/3/4 + BYOK）** | 在宿主 `ctx.webServer` 上挂**独立** `prefix` 路由 `/lunheng-edit`：`GET /status`（只读状态，不回传 Key）、`POST /edit`（SSE 流式段落改写）、`POST /draft`（SSE 流式初稿，输出 Markdown）、`POST /keys`（合并写入本地凭据，响应只回 `configured`）。凭据支持 `{deepseek,kimi}` 嵌套或旧平铺格式；读文件或 `DEEPSEEK_API_KEY` / `MOONSHOT_API_KEY`；按请求 `model` 路由到 DeepSeek `https://api.deepseek.com` 或 Kimi `https://api.moonshot.cn/v1`；一个 Key 都没有时 echo（不联网） | **开**（默认；无 Key 只 echo） | `Config.edit: false` 或 `LUNHENG_EDIT=0`；`editProvider` 可强制 `echo` / `deepseek` / `kimi` |
 | `lib/storage.mjs` **本地文稿仓库（v20 阶段 6）** | 在宿主 `ctx.webServer` 上挂**独立** `prefix` 路由 `/lunheng-doc`：`POST /save`（写 `<工作区>/run/<id>/doc.json`）、`GET /list`、`GET /read?id=`、`POST /delete?id=`。id 白名单 + `run-path-fence` 物理层校验；1 MB 请求体；只写/删 doc.json，不碰其它 run 产物；工作区根来自 `panelRoots(ctx)` | **开**（默认） | `Config.docStorage: false` 或 `LUNHENG_DOC_STORAGE=0` |
-| `lib/client.js` + L1/L2 | 浏览器半边：**L1 表单与 L2 预览台共用 `sidebar.panellist` + `main`**（点侧栏「论衡运行」进入表单，生成后原地切预览；**不占用** `conversation.input.dock`）；L1 = 30 个分组场景 + 语气 + 模型 + 长要求 + ⚙️ Key 设置 +「切换工作台」，有旧稿时用自绘「新建 / 覆盖」二选一弹窗（新建换秒级 `projectId`、旧稿留历史；覆盖沿用原 id）；预览台 = 280px 大纲 + 历史文稿 + 分块正文 + 悬停【扩写/精简/学术化/重写】+ diff + 撤销 +「切换工作台」+ **导出下拉（Word `.doc` / PDF 打印 / Markdown / TXT，零依赖，见 `src/parts/50-export.js`）** + Ctrl/Cmd+S 手动保存。草稿主存储为 `/lunheng-doc`（2 s 防抖 autosave + 失焦 flush + `saveNow()` 立即落盘），localStorage 仅降级备份；生成/改写走 `/lunheng-edit`，Key 只经 `/keys` 上行、不回显 | 随面板 | 同面板 |
+| `lib/client.js` + L1/L2 | 浏览器半边：**L1 表单与 L2 预览台共用 `sidebar.panellist` + `main`**（点侧栏「论衡运行」进入表单，生成后原地切预览；**不占用** `conversation.input.dock`）；L1 = 30 个分组场景 + 语气 + 模型 + 长要求 + **真实背景/素材** + ⚙️ Key 设置 +「切换工作台」，有旧稿时用自绘「新建 / 覆盖」二选一弹窗（新建换秒级 `projectId`、旧稿留历史；覆盖沿用原 id）；预览台 = 280px 大纲 + 历史文稿 + 分块正文 + 悬停【扩写/精简/学术化/重写】+ **双击段落直接编辑** + diff + 撤销 +「切换工作台」+ **导出下拉（Word `.doc` / PDF 打印 / Markdown / TXT，零依赖，见 `src/parts/50-export.js`）** + Ctrl/Cmd+S 手动保存。草稿主存储为 `/lunheng-doc`（2 s 防抖 autosave + 失焦 flush + `saveNow()` 立即落盘），localStorage 仅降级备份；生成/改写走 `/lunheng-edit`，Key 只经 `/keys` 上行、不回显 | 随面板 | 同面板 |
 
 **共同口径**：以上模块都**零第三方依赖**；除模型桥（仅在用户点生成/改写时把**当前段落或题目**发往用户配置的模型服务）外，**不主动外发网络请求**；项目数据面默认只读，**唯一客户端写面 = `/lunheng-doc` 写 `run/<id>/doc.json`**。写盘例外逐条写明：`lunheng_m_gate` 传 `report` 时写门报告（受可写范围围栏）；面板注册与诊断经 `writePanelStatus()` 写 `lunheng-panel-status.json`（不含项目内容）；监听器默认只标记。所有路径判定统一走 `lib/run-path-fence.mjs` 的**三层围栏**（词法 → 结构 → realpath 物理层），**新入口不得自写一套**（审计 §优化方向 2）。逐项信任边界与残余风险见 [`SECURITY.md`](../SECURITY.md)。
+
+## v20 阶段 10 增补（真实素材 / 段落直改）
+
+阶段 10 同样**没有新增任何 HTTP 面**；改动落在「请求字段 + 提示词 + 客户端交互」三处：
+
+| 关注点 | 落点 | 机制 |
+|---|---|---|
+| 真实背景素材 | `30-l1-console.js` + `20-l1-core.js` + `lib/edit.mjs` | L1「详细要求」下新增多行 textarea（`rawMaterial`，上限 10000 字）；随 `/draft` 上行，宿主 `buildDraftMessages()` 把素材单独成段放在「详细要求」之前，指令「请基于以下真实的背景素材进行写作，不要凭空捏造事实」；落稿时写入 `doc.meta.rawMaterial`，历史稿可回看 |
+| 段落内直接编辑 | `40-doc-view.js` + `20-l1-core.js` | 双击正文块进入 textarea 编辑态（工具条/撤销收起）；blur / Ctrl+Enter / Esc 三条出口有变化即提交；`LH_L1.manualEdit()` 走 `applyBlockEdit`（rev+1 / history / 标题重建 outline）并把旧文本压入既有 undo 栈（上限 20），清本块 diff；随后 `setDoc(..., {keepEdits:true})` 触发 2 s 防抖保存 |
+
+**外发面无变化**：素材与段落文本仍然只在用户点「生成初稿 / 改写」时，随该次请求发往用户配置的模型服务；直改本身不联网。逐项字段与边界见 [`阶段10-素材输入与段落直改.md`](阶段10-素材输入与段落直改.md)。
 
 ## v20 阶段 7–8 增补（导出 / 字数 / 引导）
 

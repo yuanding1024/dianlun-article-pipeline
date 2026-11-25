@@ -10,6 +10,7 @@ import {
   DRAFT_SCENARIOS,
   DRAFT_TONES,
   DRAFT_MAX_REQUIREMENTS,
+  DRAFT_MAX_RAW_MATERIAL,
   MODELS,
   PROVIDERS,
   createEditHandler,
@@ -106,6 +107,8 @@ test('status：echo 模式下如实报告 provider / 无 Key / 四种操作', as
     assert.deepEqual(body.models.map((m) => m.id).sort(), ['deepseek', 'kimi']);
     assert.deepEqual(body.draft.tones.sort(), Object.keys(DRAFT_TONES).sort());
     assert.equal(body.draft.maxRequirements, DRAFT_MAX_REQUIREMENTS);
+    assert.equal(body.draft.maxRawMaterial, DRAFT_MAX_RAW_MATERIAL);
+    assert.equal(DRAFT_MAX_RAW_MATERIAL, 10000);
   });
 });
 
@@ -285,6 +288,7 @@ test('多模型路由：model=deepseek 走 DeepSeek，model=kimi 走 Moonshot（
         tone: 'humorous',
         model: 'kimi',
         requirements: '必须包含研究局限',
+        rawMaterial: '访谈对象 A 提到：每天刷短视频约 2 小时。',
       });
       assert.equal(draft.status, 200);
       const draftDone = parseSse(await draft.text()).find((e) => e.event === 'done');
@@ -319,6 +323,7 @@ test('多模型路由：model=deepseek 走 DeepSeek，model=kimi 走 Moonshot（
   assert.equal(calls[0].body.model, 'moonshot-v1-8k');
   assert.match(calls[0].body.messages[1].content, /幽默风趣/);
   assert.match(calls[0].body.messages[1].content, /必须包含研究局限/);
+  assert.match(calls[0].body.messages[1].content, /访谈对象 A 提到：每天刷短视频约 2 小时。/, '素材必须真的送到上游');
 
   assert.equal(calls[1].url, 'https://api.deepseek.com/chat/completions');
   assert.equal(calls[1].auth, 'Bearer sk-ds-1234567890');
@@ -436,6 +441,43 @@ test('提示词：语气与长详细要求完整拼入，超长被拦下', () =>
   assert.equal(badTone.ok, false);
   const badEditModel = validateEditPayload({ blockId: 'b1-2', op: 'expand', text: '原文', model: 'nope' });
   assert.equal(badEditModel.ok, false);
+});
+
+test('真实背景素材：独立成段拼入 prompt、强调不捏造，空值不产生空段，超长被拦下', () => {
+  const material = '3 月 5 日在一教 302 举办团日活动，到场 42 人；班长发言提到「参与感比奖品重要」。';
+  const msgs = buildDraftMessages({
+    scenario: 'event_summary',
+    topic: '团日活动总结',
+    words: 1200,
+    tone: 'plain',
+    requirements: '结尾加一段改进方向',
+    rawMaterial: material,
+  });
+  const user = msgs[1].content;
+  assert.ok(user.includes(material), '素材必须原样拼进 user prompt');
+  assert.match(user, /请基于以下真实的背景素材进行写作，不要凭空捏造事实/);
+  assert.match(msgs[0].content, /不得凭空捏造事件、数据、人物或评价/, 'system 也要声明素材是事实底稿');
+  // 素材段必须在「详细要求」之前：先事实、后写法。
+  const iMaterial = user.indexOf(material);
+  const iReq = user.indexOf('用户详细要求');
+  assert.ok(iMaterial >= 0 && iReq > iMaterial, '素材段应排在用户详细要求之前');
+
+  // 空素材 / 纯空白：不产生一个空的「真实背景素材」段落。
+  const empty = buildDraftMessages({
+    scenario: 'event_summary', topic: '题目', words: 1200, tone: 'plain', requirements: '', rawMaterial: '   \n  ',
+  })[1].content;
+  assert.doesNotMatch(empty, /真实背景素材/);
+
+  // 宿主校验：trim 后保存；超长如实拒绝。
+  const ok = validateDraftPayload({
+    scenario: 'event_summary', topic: '题目', words: 1200, rawMaterial: '  ' + material + '  ',
+  });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.value.rawMaterial, material);
+  const tooLong = 'x'.repeat(DRAFT_MAX_RAW_MATERIAL + 1);
+  const bad = validateDraftPayload({ scenario: 'event_summary', topic: '题目', words: 1200, rawMaterial: tooLong });
+  assert.equal(bad.ok, false);
+  assert.match(bad.message, /真实背景素材超长/);
 });
 
 test('字数严苛要求：硬上限写进 prompt，结构按总字数反推（600 字不再被结构逼到 1350 字）', () => {

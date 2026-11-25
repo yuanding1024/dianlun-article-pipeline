@@ -221,6 +221,9 @@ var LH_DOC = (function () {
         tone: meta.tone || '',
         model: meta.model || '',
         requirements: typeof meta.requirements === 'string' ? meta.requirements : '',
+        // 阶段 10：用户提供的真实背景/素材。与 requirements（「怎么写」的要求）分开存：
+        // 它是「写什么」的事实基础，导入/历史稿里也必须能原样带回来。
+        rawMaterial: typeof meta.rawMaterial === 'string' ? meta.rawMaterial : '',
         words: meta.words || 0,
         lang: meta.lang || 'zh',
       },
@@ -496,6 +499,10 @@ var LH_DOC = (function () {
       history: history,
       src: meta.src || 'user',
     });
+    // code / table / raw 的序列化读 `raw`（见 serializeBlock）。手工直改与模型改写
+    // 都只更新 text；不同步 raw 会让「界面改了、导出还是旧内容」——这类块的 text 与 raw
+    // 本就同源（parseMarkdown 同时写入），改 text 即改 raw。
+    if (Object.prototype.hasOwnProperty.call(block, 'raw')) nextBlock.raw = nextText;
     var blocks = doc.blocks.slice();
     blocks[idx] = nextBlock;
 
@@ -503,6 +510,18 @@ var LH_DOC = (function () {
       blocks: blocks,
       updatedAt: entry.ts,
     });
+    // 首个 H1 就是文档标题（createDoc 的既有口径）。改它必须同步 doc.title，
+    // 否则头部标题与正文/导出标题会各说各话；后面的 H1 不再改标题。
+    if (nextBlock.type === 'heading' && nextBlock.level === 1) {
+      var firstH1Index = -1;
+      for (var fi = 0; fi < doc.blocks.length; fi++) {
+        if (doc.blocks[fi] && doc.blocks[fi].type === 'heading' && doc.blocks[fi].level === 1) {
+          firstH1Index = fi;
+          break;
+        }
+      }
+      if (firstH1Index === idx) nextDoc.title = nextText;
+    }
     if (nextBlock.type === 'heading') nextDoc.outline = buildOutline(blocks);
     return nextDoc;
   }

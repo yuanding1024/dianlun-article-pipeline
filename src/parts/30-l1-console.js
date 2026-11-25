@@ -327,7 +327,7 @@ var LH_GUIDE_STEPS = [
   },
   {
     title: '段落手术',
-    text: '进入预览台后把鼠标悬停在段落上，用【扩写 / 精简 / 学术化 / 重写】；先看红绿 Diff，再决定接受或拒绝。',
+    text: '悬停段落用【扩写 / 精简 / 学术化 / 重写】，先看红绿 Diff 再决定接受或拒绝；只想改一两个字时，双击段落直接编辑。',
   },
   {
     title: '安全与导出',
@@ -782,7 +782,7 @@ function LHConsole(props) {
     return h('div', { style: L1S.consent },
       h('div', { style: L1S.consentTitle }, '首次使用 · 请确认'),
       h('div', { style: L1S.consentText },
-        '生成初稿时，你的题目、场景、语气与详细要求会发送给你选择的「' + modelLabel + '」模型服务；' +
+        '生成初稿时，你的题目、场景、语气、详细要求与真实背景素材会发送给你选择的「' + modelLabel + '」模型服务；' +
         'Key 只保存在本机，初稿只保存在本机浏览器里。请勿输入敏感信息。'),
       h('div', { style: L1S.row },
         h('button', { style: L1S.primary, onClick: consentAndGo }, '同意并生成'),
@@ -892,6 +892,23 @@ function LHConsole(props) {
       onChange: function (e) { patch('requirements', e.target.value); },
     }),
     h('div', { style: L1S.small }, String(cfg.requirements || '').length + ' / ' + LH_L1.MAX_REQUIREMENTS + ' 字')));
+
+  // 阶段 10：真实背景/素材。与上方的「详细要求」分开——那边是「怎么写」，
+  // 这里是「写什么」的事实底稿（活动流程、访谈原话、必须出现的关键词）。
+  kids.push(h('div', { style: L1S.field, key: 'raw-material' },
+    h('label', { style: L1S.label }, '真实背景/素材（可选）'),
+    h('textarea', {
+      style: sReq,
+      rows: wide ? 5 : 3,
+      maxLength: LH_L1.MAX_RAW_MATERIAL,
+      value: cfg.rawMaterial,
+      disabled: busy,
+      placeholder: '粘贴真实发生的情况、活动流程、访谈原话或必须出现的关键词。模型会以这些事实为底稿，不再凭空编造。',
+      'aria-label': '真实背景素材',
+      'data-lh-raw-material': '1',
+      onChange: function (e) { patch('rawMaterial', e.target.value); },
+    }),
+    h('div', { style: L1S.small }, String(cfg.rawMaterial || '').length + ' / ' + LH_L1.MAX_RAW_MATERIAL + ' 字')));
 
   if (busy) {
     kids.push(h('div', { style: L1S.row, key: 'progress' },

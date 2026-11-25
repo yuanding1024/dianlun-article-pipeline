@@ -1,0 +1,11 @@
+{
+  "name": "lunheng-commands",
+  "version": "1.0.3",
+  "private": true,
+  "description": "论衡内嵌子技能：13 个 /lunheng-* 斜杠命令的薄壳 wrapper。随 lunheng-article-pipeline bundle 安装，不单独发布。",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0"
+  }
+}

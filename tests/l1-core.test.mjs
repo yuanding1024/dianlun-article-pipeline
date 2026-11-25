@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import { DRAFT_SCENARIOS, DRAFT_TONES, OP_SPEC } from '../lib/edit.mjs';
+import { DRAFT_SCENARIOS, DRAFT_TONES, OP_SPEC, DRAFT_MAX_RAW_MATERIAL } from '../lib/edit.mjs';
 
 // 和发布完全相同的源码：构建时是原样拼接，这里也是原样 eval。
 const docSrc = readFileSync(new URL('../src/parts/10-doc-model.js', import.meta.url), 'utf8');
@@ -64,7 +64,7 @@ test('配置：默认值 / 保存后读回 / 坏存档回落', () => {
   assert.equal(base.words, 3000);
 
   resetCfg();
-  LH_L1.saveCfg({ scenario: 'review', tone: 'humorous', model: 'kimi', topic: '题目', words: 4000, requirements: '要求' });
+  LH_L1.saveCfg({ scenario: 'review', tone: 'humorous', model: 'kimi', topic: '题目', words: 4000, requirements: '要求', rawMaterial: '真实素材' });
   const loaded = LH_L1.loadCfg();
   assert.deepEqual(loaded, {
     scenario: 'review',
@@ -73,7 +73,11 @@ test('配置：默认值 / 保存后读回 / 坏存档回落', () => {
     topic: '题目',
     words: 4000,
     requirements: '要求',
+    rawMaterial: '真实素材',
   });
+  assert.equal(LH_L1.defaults().rawMaterial, '', '默认无素材');
+  assert.equal(LH_L1.MAX_RAW_MATERIAL, DRAFT_MAX_RAW_MATERIAL, '客户端与宿主的素材上限必须同值');
+  assert.equal(LH_L1.MAX_RAW_MATERIAL, 10000);
 });
 
 test('新手引导：键名固定为 lunheng_has_seen_guide，未看过 → 标记后变已看过', () => {
@@ -96,6 +100,11 @@ test('校验：空题 / 短题 / 越界字数 / 未知场景 / 语气与模型�
     LH_L1.validate({ scenario: 'course', topic: '题目', words: 3000, requirements: 'x'.repeat(LH_L1.MAX_REQUIREMENTS + 1) }),
     '详细要求不要超过 5000 字',
   );
+  assert.equal(
+    LH_L1.validate({ scenario: 'course', topic: '题目', words: 3000, rawMaterial: 'x'.repeat(LH_L1.MAX_RAW_MATERIAL + 1) }),
+    '真实背景素材不要超过 10000 字',
+  );
+  assert.equal(LH_L1.validate({ scenario: 'course', topic: '题目', words: 3000, rawMaterial: 'x'.repeat(LH_L1.MAX_RAW_MATERIAL) }), null);
 });
 
 test('请求体：题目与补充要求会 trim，字数转数字，带语气与模型', () => {
@@ -106,6 +115,7 @@ test('请求体：题目与补充要求会 trim，字数转数字，带语气与
     topic: '  题目  ',
     words: '3000',
     requirements: '  要求  ',
+    rawMaterial: '  3 月 5 日在一教 302 举办了团日活动，到场 42 人。  ',
   });
   assert.deepEqual(req, {
     scenario: 'course',
@@ -114,6 +124,7 @@ test('请求体：题目与补充要求会 trim，字数转数字，带语气与
     topic: '题目',
     words: 3000,
     requirements: '要求',
+    rawMaterial: '3 月 5 日在一教 302 举办了团日活动，到场 42 人。',
   });
 });
 
@@ -138,6 +149,7 @@ test('落地：Markdown → Block 文档，标题取 H1，meta 带场景/语气/
       tone: 'academic',
       model: 'kimi',
       requirements: '必须包含研究方法',
+      rawMaterial: '3 月 5 日在一教 302 举办团日活动，到场 42 人。',
       words: 3000,
     },
   );
@@ -146,6 +158,7 @@ test('落地：Markdown → Block 文档，标题取 H1，meta 带场景/语气/
   assert.equal(doc.meta.tone, 'academic');
   assert.equal(doc.meta.model, 'kimi');
   assert.equal(doc.meta.requirements, '必须包含研究方法');
+  assert.equal(doc.meta.rawMaterial, '3 月 5 日在一教 302 举办团日活动，到场 42 人。', '素材必须随稿落进 meta，历史稿也要能带回来');
   assert.equal(doc.meta.words, 3000);
   assert.ok(doc.blocks.length >= 4);
   assert.ok(doc.outline.length >= 1);
@@ -260,6 +273,7 @@ test('streamDraft：请求路径 / 头 / 体正确，并把事件分发给 UI', 
     topic: '题目',
     words: 3000,
     requirements: '要求',
+    rawMaterial: '',
   });
   assert.deepEqual(events, [
     ['start', 'draft'],
@@ -717,7 +731,112 @@ test('改写：非法参数写 error 状态并 reject，不打扰其它块', asy
   resetEdits();
 });
 
-// ── 阶段 7：秒级 projectId + 手动保存 ─────────────────────────────────────────
+// ── 阶段 10：正文块双击直改 ─────────────────────────────────────────────────
+
+test('直改：manualEdit 写回 text/rev/history、旧文本入 undo、标题重建大纲、undoLast 可回退', () => {
+  LH_L1.resetAllEdits();
+  const doc = LH_L1.makeDoc('# 标题\n\n## 旧小节\n\n原文段落。', { topic: '题目' });
+  LH_L1.setDoc(doc, { autosave: false });
+  const p = doc.blocks.find((b) => b.type === 'paragraph');
+  const h2 = doc.blocks.find((b) => b.type === 'heading' && b.level === 2);
+  assert.ok(p && h2);
+
+  // 段落直改：写回 + rev+1 + history 记 manual + 旧文本入 undo 栈。
+  const r = LH_L1.manualEdit(LH_L1.getState(), p.id, '直接改过的文字。');
+  assert.equal(r.ok, true);
+  assert.equal(r.changed, true);
+  assert.equal(r.state.doc.blocks.find((b) => b.id === p.id).text, '直接改过的文字。');
+  LH_L1.setDoc(r.state.doc, { keepEdits: true });
+  LH_L1.setUndo(r.state.undo);
+  const after = LH_L1.getDoc().blocks.find((b) => b.id === p.id);
+  assert.equal(after.rev, 1);
+  assert.equal(after.history.length, 1);
+  assert.equal(after.history[0].op, 'manual');
+  assert.equal(after.src, 'user');
+  assert.equal(LH_L1.getUndoStack(p.id).length, 1);
+  assert.equal(LH_L1.getUndoStack(p.id)[0].text, '原文段落。');
+
+  // 标题直改：outline.title 跟着变（左侧大纲的文字来源就是它）。
+  const hr = LH_L1.manualEdit(LH_L1.getState(), h2.id, '新小节');
+  assert.equal(hr.ok, true);
+  LH_L1.setDoc(hr.state.doc, { keepEdits: true });
+  LH_L1.setUndo(hr.state.undo);
+  const outlineTexts = LH_DOC.flattenOutline(LH_L1.getDoc().outline).map((n) => n.title);
+  assert.ok(outlineTexts.includes('新小节'), '标题直改后大纲必须同步，实际：' + outlineTexts.join('|'));
+  assert.ok(!outlineTexts.includes('旧小节'));
+
+  // 文本没变：changed:false，doc 不换引用、undo 不增长。
+  const same = LH_L1.manualEdit(LH_L1.getState(), h2.id, '新小节');
+  assert.equal(same.changed, false);
+  assert.equal(same.state.doc, LH_L1.getDoc());
+  assert.equal(LH_L1.getUndoStack(h2.id).length, 1);
+
+  // Ctrl+Z 口径：undoLast 回退最近一次直改（标题）。
+  const undo = LH_L1.undoLast(LH_L1.getState());
+  assert.equal(undo.ok, true);
+  LH_L1.setDoc(undo.state.doc, { keepEdits: true });
+  LH_L1.setUndo(undo.state.undo);
+  assert.equal(LH_L1.getDoc().blocks.find((b) => b.id === h2.id).text, '旧小节');
+
+  // 找不到块：如实失败，不抛。
+  const missing = LH_L1.manualEdit(LH_L1.getState(), 'b9-9', 'x');
+  assert.equal(missing.ok, false);
+  assert.equal(missing.reason, 'no-block');
+
+  LH_L1.resetAllEdits();
+  LH_L1.clearDoc();
+});
+
+test('直改：写回后 setDoc 立刻排队 2 秒防抖保存（不必等用户点按钮）', () => {
+  const originalSetTimeout = globalThis.setTimeout;
+  const originalClearTimeout = globalThis.clearTimeout;
+  const originalWindow = globalThis.window;
+  const id = LH_L1.makeProjectId();
+  let scheduled = null;
+  try {
+    globalThis.window = { addEventListener() {}, localStorage: undefined };
+    globalThis.setTimeout = function (fn, ms) { scheduled = { fn, ms }; return 1; };
+    globalThis.clearTimeout = function () {};
+    LH_L1.setDoc({ schema: 1, project: id, title: '直改稿', blocks: [], outline: [], meta: {} }, { autosave: false });
+
+    const doc = LH_L1.makeDoc('# 标题\n\n原文。', { topic: '题目' });
+    LH_L1.setDoc(doc, { autosave: false });
+    const p = LH_L1.getDoc().blocks.find((b) => b.type === 'paragraph');
+    const r = LH_L1.manualEdit(LH_L1.getState(), p.id, '改后。');
+    LH_L1.setDoc(r.state.doc, { keepEdits: true });
+
+    assert.ok(scheduled, '直改写回应触发防抖保存定时器');
+    assert.equal(scheduled.ms, LH_L1.AUTOSAVE_MS);
+    assert.equal(LH_L1.getSaveState().state, 'pending', '排队期间保存态应为 pending');
+  } finally {
+    globalThis.setTimeout = originalSetTimeout;
+    globalThis.clearTimeout = originalClearTimeout;
+    if (originalWindow === undefined) delete globalThis.window;
+    else globalThis.window = originalWindow;
+    LH_L1.resetAllEdits();
+    LH_L1.clearDoc();
+  }
+});
+
+test('直改：写回会清掉该块残留的 diff，但不碰其它块的 diff/undo', () => {
+  const doc = LH_L1.makeDoc('# 标题\n\n甲段。\n\n乙段。', { topic: '题目' });
+  const [a, b] = doc.blocks.filter((x) => x.type === 'paragraph');
+  const state = {
+    doc,
+    edits: {
+      [a.id]: { blockId: a.id, state: 'diff', result: '模型结果' },
+      [b.id]: { blockId: b.id, state: 'diff', result: '隔壁结果' },
+    },
+    undo: {},
+  };
+  const r = LH_L1.manualEdit(state, a.id, '用户直接改的甲段。');
+  assert.equal(r.ok, true);
+  assert.equal(state.edits[a.id], undefined, '被直改的块必须清掉旧 diff');
+  assert.ok(state.edits[b.id], '隔壁块的 diff 不能被顺手清掉');
+  assert.equal(state.undo[a.id].length, 1);
+});
+
+
 
 test('projectId：秒级精度，同一秒内连续调用顺延 1 秒，时钟回拨也保持单调', () => {
   // 用一个远期固定时间，避免与其它用例共享的单调游标互相干扰。

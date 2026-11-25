@@ -1,4 +1,4 @@
-> 版本：v19.27.21（DSH bundle 插件）
+> 版本：v20.0.0（DSH bundle 插件）
 
 # 角色：批判伙伴 Critical Companion（T6）
 

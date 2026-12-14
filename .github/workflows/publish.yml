@@ -49,7 +49,7 @@ jobs:
           registry-url: https://registry.npmjs.org
       - name: Pinned npm (OIDC trusted publishing + dist-tag support)
         run: npm install -g npm@11.21.0
-      - name: Publish (idempotent: skip if version already exists)
+      - name: "Publish (idempotent: skip if version already exists)"
         run: |
           set -euo pipefail
           VERSION="$(node -p "require('./package.json').version")"

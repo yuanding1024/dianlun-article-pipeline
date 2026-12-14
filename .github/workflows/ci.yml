@@ -23,6 +23,7 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: ${{ matrix.node }}
+          package-manager-cache: false
       - name: Build check (bundle must match source)
         run: node build/build-client.mjs --check
       - name: Consistency check (docs / version / layout)
@@ -42,6 +43,7 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
+          package-manager-cache: false
       - name: Pack must succeed and stay clean of secrets/runtime artifacts
         run: |
           npm pack --dry-run --json > pack.json

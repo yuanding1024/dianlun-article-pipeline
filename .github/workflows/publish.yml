@@ -20,6 +20,7 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
+          package-manager-cache: false
       - name: Build check
         run: node build/build-client.mjs --check
       - name: Consistency check
@@ -47,6 +48,7 @@ jobs:
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
+          package-manager-cache: false
       - name: Pinned npm (OIDC trusted publishing + dist-tag support)
         run: npm install -g npm@11.21.0
       - name: "Publish (idempotent: skip if version already exists)"

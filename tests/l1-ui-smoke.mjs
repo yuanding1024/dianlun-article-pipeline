@@ -1430,10 +1430,13 @@ test('L2 Ctrl+S：root 与全局 window 两路都能立刻手动保存并给提�
 test('L1 新建/覆盖：不再弹原生 confirm，二选一弹窗决定是否复用 projectId', async () => {
   api.LH_L1.clearDoc();
   api.LH_L1.grantConsent();
-  api.LH_L1.saveCfg({ scenario: 'course', topic: '题目', words: 3000, requirements: '' });
+  // 本测试专用的 topic：fetch 桩只统计携带这个 topic 的草稿请求，避免被同文件残留监听器/
+  // 其它用例的列表/状态/草稿请求污染（Node 22 上曾实测 draftCalls 被无关请求冲到 38）。
+  const TOPIC = '新建覆盖专用题目';
+  api.LH_L1.saveCfg({ scenario: 'course', topic: TOPIC, words: 3000, requirements: '' });
 
   const oldId = api.LH_L1.makeProjectId();
-  const oldDoc = api.LH_L1.makeDoc('# 旧稿\n\n旧正文。', { topic: '题目' });
+  const oldDoc = api.LH_L1.makeDoc('# 旧稿\n\n旧正文。', { topic: TOPIC });
   oldDoc.project = oldId;
   api.LH_L1.setDoc(oldDoc, { autosave: false });
 
@@ -1449,15 +1452,22 @@ test('L1 新建/覆盖：不再弹原生 confirm，二选一弹窗决定是否�
       removeEventListener() {},
     };
     globalThis.fetch = async (url, init) => {
-      if (String(url).indexOf('/lunheng-doc/save') >= 0) {
+      const u = String(url);
+      if (u.indexOf('/lunheng-doc/save') >= 0) {
         saveCalls.push({ url, init });
         return new Response(JSON.stringify({ ok: true, id: 'x' }), { status: 200, headers: { 'content-type': 'application/json' } });
       }
-      draftCalls.push({ url, init });
-      return sseResponse([
-        'event: start\ndata: {"kind":"draft"}\n\n',
-        'event: done\ndata: ' + JSON.stringify({ kind: 'draft', text: '# 新稿\n\n新正文。' }) + '\n\n',
-      ]);
+      if (u.indexOf('/lunheng-edit/draft') >= 0) {
+        let bodyTopic = '';
+        try { bodyTopic = JSON.parse(String(init && init.body)).topic; } catch { /* 非 JSON */ }
+        if (bodyTopic === TOPIC) draftCalls.push({ url, init });
+        return sseResponse([
+          'event: start\ndata: {"kind":"draft"}\n\n',
+          'event: done\ndata: ' + JSON.stringify({ kind: 'draft', text: '# 新稿\n\n新正文。' }) + '\n\n',
+        ]);
+      }
+      // 其它请求（历史列表 / /status / 冲突查询等）与本测试断言无关，返回空 JSON 即可。
+      return new Response(JSON.stringify({ ok: true, docs: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
     };
     effectCleanups.length = 0;
     const render = makeStatefulConsoleRenderer({ mode: 'main' });
@@ -1480,7 +1490,7 @@ test('L1 新建/覆盖：不再弹原生 confirm，二选一弹窗决定是否�
     // 覆盖：沿用当前 projectId。
     findButton(tree, '覆盖当前稿').props.onClick();
     await waitFor(() => api.LH_L1.getDoc() && api.LH_L1.getDoc().title === '新稿', '覆盖式生成完成');
-    assert.equal(draftCalls.length, 1);
+    assert.equal(draftCalls.length, 1, '覆盖只能发起 1 次本测试的草稿请求，实际 ' + draftCalls.length + '，URL=' + JSON.stringify(draftCalls.slice(0, 3).map((c) => String(c.url))));
     assert.equal(api.LH_L1.getDoc().project, oldId, '覆盖必须写回同一个 run/<id>/doc.json');
 
     // 新建：新 projectId，旧稿靠 flushAutosave 留在历史里。

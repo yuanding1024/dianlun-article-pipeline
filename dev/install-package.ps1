@@ -14,11 +14,14 @@
 [CmdletBinding()]
 param(
   [switch]$Restore,
-  [string]$Repo = (Split-Path -Parent $PSScriptRoot),
-  [string]$TargetDir = (Join-Path $env:USERPROFILE '.dsh\profiles\desktop\node_modules\lunheng-article-pipeline\lib')
+  [string]$Repo,
+  [string]$TargetDir
 )
 
 $ErrorActionPreference = 'Stop'
+# PowerShell 5.1 在参数默认值里取 $PSScriptRoot 可能为空（-File 调用实测），改到脚本体内算。
+if (-not $Repo) { $Repo = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path) }
+if (-not $TargetDir) { $TargetDir = Join-Path $env:USERPROFILE '.dsh\profiles\desktop\node_modules\lunheng-article-pipeline\lib' }
 $files = @('client.js', 'index.js', 'panel.mjs', 'edit.mjs', 'storage.mjs')
 $backupRoot = Join-Path $PSScriptRoot 'backup'
 

@@ -31,13 +31,22 @@ v20 在它之上加了一层**两级火箭工作台**：先一键出初稿，再
 
 ## 安装
 
-需要 DSH（`dsh` CLI）与 pnpm：
+本项目通过 **GitHub** 分发（本仓库本身就是可安装的包，`lib/client.js` 已随仓库提交）。npm 上的 `lunheng-article-pipeline` 属于另一个上游维护者，**不要**装它来期望拿到本仓库的 v20 代码。
+
+需要 DSH（`dsh` CLI）、Node 22+ 与 pnpm：
 
 ```bash
-dsh plugin --profile <profile> add lunheng-article-pipeline
+git clone https://github.com/yuanding1024/lunheng.git
+dsh plugin --profile <profile> add "file:<你的 lunheng 仓库绝对路径>"
 ```
 
-装完重启 DSH。插件注册两个**按需加载**的技能：
+Windows 也可以直接跑仓库自带的安装脚本（备份 5 个运行时文件、校验哈希、失败自动回滚）：
+
+```powershell
+powershell -File dev/install-package.ps1 -TargetDir "$env:USERPROFILE\.dsh\profiles\<profile>\node_modules\lunheng-article-pipeline\lib"
+```
+
+装完重启 DSH（含托盘图标）。插件注册两个**按需加载**的技能：
 
 - `lunheng-article-pipeline` —— 主技能，9 角色深度长文流水线
 - `lunheng-commands` —— 13 个 `/lunheng-*` 斜杠命令的薄壳（draft / resume / cite / audit / journal / ppt / history / rollback / status / stats / gate / abort / help）

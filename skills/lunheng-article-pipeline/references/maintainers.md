@@ -38,6 +38,8 @@
 
 ## 四、发布面事实
 
+> **2026-12-14 变更（v20.1.0）**：本仓库改走 **GitHub 分发**，**不再发布 npm** —— npm 上的 `lunheng-article-pipeline` 属于另一位维护者 `zhuoerbufan`（仓库 `zuoyunlai/lunheng-article-pipeline-dsh`），本仓库没有该包的发布权；`.github/workflows/publish.yml` 已移除。下面关于 npm 发布的条目为**上游线沿革**，对本仓库不再适用（CI 见 `.github/workflows/ci.yml`；`package.json` 已设 `private: true` 防止误发）。
+
 - npm 包不含 `.github/`、`tests/`、`scripts/`（仓库级）、`CHANGELOG.md`、`CONTRIBUTING.md`——由 `package.json` files 白名单 + `repo-hygiene-check` 规则⑥ 负清单 + `pack-smoke` mustNotShip **双重机械保证**（非自觉）。
 - npm 强制包含根目录 `README*` 与 `LICENSE`（从 files 删掉、加 .npmignore 均无效，已实测）——五语 README 一定在包内，不是缺陷。
 - 发布 = 推 tag，由 `.github/workflows/publish.yml`（OIDC Trusted Publishing + `--provenance`）完成。

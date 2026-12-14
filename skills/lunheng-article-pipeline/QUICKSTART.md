@@ -12,7 +12,7 @@
 
 论衡**有两种部署形态**（v18.0.5 更正：本节旧版自称「纯 skill」却给 bundle 安装命令，自相矛盾）——① **bundle 插件**（v18.0.0 起：`package.json` + `cordis.patch.yml` + `lib/` 入口）；② **纯技能目录**（把 `skills/lunheng-article-pipeline/` 拷到任一 skill 根）。安装二选一：
 
-1. **bundle 安装（推荐）**：`dsh plugin --profile <profile> add lunheng-article-pipeline`（或本地 tgz 路径）——技能由包入口注册，三档 subagent 工具行随包插入；细节见 `SKILL.md` §skill 化部署
+1. **bundle 安装（推荐）**：从 GitHub 克隆后 `dsh plugin --profile <profile> add "file:<lunheng 仓库绝对路径>"`（本仓库不发布 npm）——技能由包入口注册，三档 subagent 工具行随包插入；细节见 `SKILL.md` §skill 化部署
 2. **技能目录**：把 `skills/lunheng-article-pipeline/` 复制到 `.dsh/skills/lunheng-article-pipeline/`（项目级 rank 100）或 `$DSH_HOME/skills/`（用户级 rank 400）——⚠️ **项目级副本会静默顶替已装 bundle**（bundle 形态走 `ctx.skills.register()`，rank = **250**；rank 表与实测见 `SKILL.md`）
 
 装好后，在**任意有 `subagent` + 检索工具的 agent** 里 `@lunheng-article-pipeline` **显式触发**即可启动流水线；主控会先走 Phase 0 定题确认（含外部服务同意关卡），主人确认后才开始写文件/外发检索。模型由主控 Phase 0 自检自动映射，无需手动配置。

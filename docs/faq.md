@@ -29,13 +29,13 @@ DSH 版独立维护、独立版本线，版本号不与任何外部版本线共�
 | 同一轮内修补 | 抬 patch（`18.2.4` 形态） |
 | 同一轮内小步改进 | 抬 patch（同上） |
 
-> **表中数字只是示例**（v18.2.4 更正）：旧版此处写死成当时的版本 `18.2.1`，此后每次 bump 都不同步、静默滞留了三个版本——**「当前版本」的唯一真源是 `package.json` 的 `version`**（也可 `npm view lunheng-article-pipeline version`）。本文件刻意不再复述具体当前版本号。
+> **表中数字只是示例**（v18.2.4 更正）：旧版此处写死成当时的版本 `18.2.1`，此后每次 bump 都不同步、静默滞留了三个版本——**「当前版本」的唯一真源是 `package.json` 的 `version`**（本仓库不发布 npm；可用 `git describe --tags` 或仓库 Releases 查看）。本文件刻意不再复述具体当前版本号。
 
 **为什么不能写成 `dsh.17.0`**：npm 强制 [semver](https://semver.org)，`major.minor.patch` 三段必须是数字，`dsh` 只能出现在 `-`（prerelease）或 `+`（build metadata）之后——实测 `npm publish` 会直接以 `Invalid version` 拒绝。
 
 **历史版本号** `2.5.2-dsh.N`（截至 `2.5.2-dsh.17`）沿用语义化基线 `2.5.2` + DSH 迭代后缀；换成纯 semver 是为了**去掉那个与 DSH 迭代无关的数字前缀**，同时保证单调递增（`17.0.0 > 2.5.2-dsh.17`、`18.0.0 > 17.0.0`，老用户不会看到「降版」）。
 
-**「dsh 通道」怎么装**：`npm i lunheng-article-pipeline@dsh`（dist-tag `dsh` 始终指向最新 DSH 迭代版）。
+**怎么装**：本仓库通过 GitHub 分发（不发布 npm）。克隆仓库后按 [`docs/installation.md`](installation.md) 用本地路径安装；npm 上的 `lunheng-article-pipeline` 属于另一位上游维护者 `zhuoerbufan`，与本仓库的 v20 代码无关，不要装错。
 
 ## 封面为什么没有文生图？
 

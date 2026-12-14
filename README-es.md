@@ -29,13 +29,22 @@ Lunheng nació como una **pipeline de escritura profunda de 9 roles** (tema → 
 
 ## Instalación
 
-Requiere DSH (CLI `dsh`) y pnpm:
+Se distribuye vía **GitHub** — este repositorio es el paquete instalable (`lib/client.js` está incluido). El paquete npm `lunheng-article-pipeline` pertenece a otro mantenedor upstream; **no** lo instales esperando este código v20.
+
+Requiere DSH (CLI `dsh`), Node 22+ y pnpm:
 
 ```bash
-dsh plugin --profile <profile> add lunheng-article-pipeline
+git clone https://github.com/yuanding1024/lunheng.git
+dsh plugin --profile <profile> add "file:<ruta absoluta a tu copia de lunheng>"
 ```
 
-Reinicia DSH después. El plugin registra dos skills **bajo demanda**:
+En Windows también puedes ejecutar el instalador incluido (copia de seguridad de los 5 archivos de ejecución, verifica hashes y revierte si falla):
+
+```powershell
+powershell -File dev/install-package.ps1 -TargetDir "$env:USERPROFILE\.dsh\profiles\<profile>\node_modules\lunheng-article-pipeline\lib"
+```
+
+Reinicia DSH (incluida la bandeja) después. El plugin registra dos skills **bajo demanda**:
 
 - `lunheng-article-pipeline` — la skill principal: la pipeline de escritura profunda de 9 roles
 - `lunheng-commands` — un envoltorio fino que expone 13 comandos de barra `/lunheng-*` (draft / resume / cite / audit / journal / ppt / history / rollback / status / stats / gate / abort / help)

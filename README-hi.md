@@ -29,13 +29,22 @@ Lunheng की शुरुआत एक **9-भूमिका गहरी ल
 
 ## इंस्टॉलेशन
 
-DSH (CLI `dsh`) और pnpm चाहिए:
+यह **GitHub** द्वारा वितरित है — यही रिपॉज़िटरी इंस्टॉलेबल पैकेज है (`lib/client.js` पहले से शामिल है)। npm पर `lunheng-article-pipeline` किसी दूसरे अपस्ट्रीम मेंटेनर का पैकेज है; इस v20 कोड की अपेक्षा उसे इंस्टॉल **न** करें।
+
+DSH (CLI `dsh`), Node 22+ और pnpm चाहिए:
 
 ```bash
-dsh plugin --profile <profile> add lunheng-article-pipeline
+git clone https://github.com/yuanding1024/lunheng.git
+dsh plugin --profile <profile> add "file:<आपके lunheng क्लोन का पूरा पाथ>"
 ```
 
-इसके बाद DSH पुनः आरंभ करें। प्लगइन दो **ऑन-डिमांड** स्किल पंजीकृत करता है:
+Windows पर बंडल किया हुआ इंस्टॉलर भी चला सकते हैं (5 रनटाइम फ़ाइलों का बैकअप, हैश जाँच, विफल होने पर रोलबैक):
+
+```powershell
+powershell -File dev/install-package.ps1 -TargetDir "$env:USERPROFILE\.dsh\profiles\<profile>\node_modules\lunheng-article-pipeline\lib"
+```
+
+इसके बाद DSH पुनः आरंभ करें (ट्रे सहित)। प्लगइन दो **ऑन-डिमांड** स्किल पंजीकृत करता है:
 
 - `lunheng-article-pipeline` — मुख्य स्किल: 9-भूमिका गहरी लेखन पाइपलाइन
 - `lunheng-commands` — पतला wrapper जो 13 `/lunheng-*` स्लैश आदेश देता है (draft / resume / cite / audit / journal / ppt / history / rollback / status / stats / gate / abort / help)

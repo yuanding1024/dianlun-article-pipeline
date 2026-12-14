@@ -180,10 +180,12 @@ lunheng-article-pipeline/                    # npm 包（DSH bundle）
 ### 方式一：DSH 插件（bundle）安装
 
 ```sh
-# 1) 装进 profile（新版 dsh 会自动把声明了 dsh.bundle 的依赖加进 dsh.profile.bundles）
-dsh plugin --profile web add lunheng-article-pipeline
+# 1) 从 GitHub 克隆后把本地目录装进 profile（本仓库不发布 npm；
+#    npm 上的 lunheng-article-pipeline 是上游维护者 zhuoerbufan 的发布线，不要装错）
+git clone https://github.com/yuanding1024/lunheng.git
+dsh plugin --profile web add "file:<lunheng 仓库绝对路径>"
 
-# 2) 仅当纯 npm/pnpm 安装或旧版 dsh 时，才需手工加 bundle 清单 dsh.profile.bundles
+# 2) 仅当旧版 dsh 时，才需手工加 bundle 清单 dsh.profile.bundles
 #    "dsh": { "profile": { "bundles": ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app", "lunheng-article-pipeline"] } }
 
 # 3) 重启 dsh web

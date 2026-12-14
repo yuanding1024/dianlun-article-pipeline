@@ -2,24 +2,32 @@
 
 > profile 名以你机器的实际配置为准：本机 profile 位于 `$DSH_HOME/profiles/` 下（例如 `desktop`、`web` 或自定义名），下面示例统一写作 `<profile>`，请替换成实际目录名（如 `--profile desktop`）。
 
-## 安装（dsh）
+> **分发方式**：本仓库通过 **GitHub** 分发，**不发布 npm**。npm 上的 `lunheng-article-pipeline` 属于另一位上游维护者 `zhuoerbufan`（仓库 `zuoyunlai/lunheng-article-pipeline-dsh`），**不是**本仓库的 v20 代码，请勿装错。本仓库的 `lib/client.js` 等构建产物已随仓库提交，克隆后即可安装。
+
+## 安装（GitHub 源码）
 
 ```sh
-# 1) 装进 profile 的 node_modules
-#    ⚠️ **务必钉版本**：不写 `@<版本>` 时，装到哪个版本取决于本机包管理器**当时**的解析状态。
-#    实测过一次：同一条命令装到 **18.15.0**，而 registry 上的 `latest` 已是 18.20.4 —— 差了五个小版本，
-#    且按下面流程走下去**没有任何一步能让人察觉**。版本真源只有一处：`npm view lunheng-article-pipeline version`。
-dsh plugin --profile <profile> add lunheng-article-pipeline@20.1.0
+# 1) 克隆本仓库
+git clone https://github.com/yuanding1024/lunheng.git
+cd lunheng
 
-# 1b) **核对装到的版本**（钉了版本也值得跑一次——它读的是 profile 里**实际落盘**的 package.json）
+# 2) 把仓库作为本地包装进 DSH profile（<profile> 换成 desktop / web / 自定义名；
+#    <本仓库绝对路径> 换成你刚 clone 下来的目录）
+dsh plugin --profile <profile> add "file:<本仓库绝对路径>"
+
+# 2b) 核对装到的版本（读 profile 里**实际落盘**的 package.json，应为 20.1.0）
 node -e "console.log(require('<DSH_HOME>/profiles/<profile>/node_modules/lunheng-article-pipeline/package.json').version)"
-
-# 2) 把 bundle 加入 profile 清单
-#    $DSH_HOME/profiles/<profile>/package.json
-#    "dsh": { "profile": { "bundles": ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app", "lunheng-article-pipeline"] } }
 
 # 3) 重启 dsh
 ```
+
+Windows 也可以直接用仓库自带的安装脚本（复制 5 个运行时文件进 profile，先备份、逐个 SHA-256 校验、失败自动回滚）：
+
+```powershell
+powershell -File dev/install-package.ps1 -TargetDir "$env:USERPROFILE\.dsh\profiles\<profile>\node_modules\lunheng-article-pipeline\lib"
+```
+
+> 修改了 `src/parts/*.js` 后需要 `node build/build-client.mjs` 重新生成 `lib/client.js`；`node build/build-client.mjs --check` 校验产物与源码一致。
 
 安装后**两个**技能自动出现在会话的 `skill` 工具目录，无需手动复制到技能根：
 - `lunheng-article-pipeline`：主技能，9 角色流水线

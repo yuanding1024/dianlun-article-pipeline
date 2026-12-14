@@ -32,13 +32,22 @@ every character you edit in the UI lands back on disk as a Markdown file.
 
 ## Installation
 
-Requires DSH (`dsh` CLI) and pnpm:
+Distributed via **GitHub** — this repository is the installable package (`lib/client.js` is committed). The npm package `lunheng-article-pipeline` belongs to a different upstream maintainer; do **not** install it expecting this v20 code.
+
+Requires DSH (`dsh` CLI), Node 22+ and pnpm:
 
 ```bash
-dsh plugin --profile <profile> add lunheng-article-pipeline
+git clone https://github.com/yuanding1024/lunheng.git
+dsh plugin --profile <profile> add "file:<absolute path to your lunheng checkout>"
 ```
 
-Restart DSH afterwards. The plugin registers two **on-demand** skills:
+On Windows you can instead run the bundled installer (backs up the 5 runtime files, verifies hashes, rolls back on failure):
+
+```powershell
+powershell -File dev/install-package.ps1 -TargetDir "$env:USERPROFILE\.dsh\profiles\<profile>\node_modules\lunheng-article-pipeline\lib"
+```
+
+Restart DSH (including the tray) afterwards. The plugin registers two **on-demand** skills:
 
 - `lunheng-article-pipeline` — the main skill: the 9-role deep-writing pipeline
 - `lunheng-commands` — a thin wrapper exposing 13 `/lunheng-*` slash commands (draft / resume / cite / audit / journal / ppt / history / rollback / status / stats / gate / abort / help)

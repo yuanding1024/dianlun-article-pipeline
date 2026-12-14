@@ -8,7 +8,7 @@
 
 | 你的形态 | 自检手段 |
 |---|---|
-| **npm / `dsh plugin add` 安装包**（绝大多数用户） | `dsh plugin --profile <profile> list`、`npm view lunheng-article-pipeline version`、会话内 `/lunheng-status` 与 `/lunheng-stats`、让模型列出技能目录（应看到 `lunheng-article-pipeline` 与 `lunheng-commands`）。**注意：安装包里没有仓库级的 `scripts/` 与 `tests/`**，下面那四条命令在你的环境里无法执行（这是刻意的发布面裁剪，见 CHANGELOG `## 18.2.0`）。 |
+| **`dsh plugin add` 安装包**（GitHub 本地目录/包安装的用户） | `dsh plugin --profile <profile> list`、`git describe --tags`（或仓库 Releases）查版本、会话内 `/lunheng-status` 与 `/lunheng-stats`、让模型列出技能目录（应看到 `lunheng-article-pipeline` 与 `lunheng-commands`）。**注意：安装包里没有仓库级的 `scripts/` 与 `tests/`**，下面那四条命令在你的环境里无法执行（这是刻意的发布面裁剪，见 CHANGELOG `## 18.2.0`）。本仓库不发布 npm；npm 上的 `lunheng-article-pipeline` 属于上游维护者 `zhuoerbufan`，不是本仓库的代码。 |
 | **克隆源码仓库**（维护者 / 想改机制的人） | 跑下面四道门（它们只在仓库里存在）： |
 
 ```sh
@@ -33,7 +33,7 @@ node --test "tests/**/*.test.mjs"                                    # 随包脚
 ## 2. `dshmarket` 显示「安装完成但校验失败 / 入口产物缺失」
 
 - **原因**：旧版（≤ v17.0.0）本包是纯 skill bundle，没有 JS 模块入口，而 dshmarket 的校验器只认 JS 入口。
-- **处置**：v18.0.0 起本包带 `main` → `lib/index.js`，该校验不再误报。若在 v18.0.0 上仍报，请贴出 `npm view lunheng-article-pipeline@<ver> main` 的输出（应为 `lib/index.js`）作为 issue 证据。
+- **处置**：v18.0.0 起本包带 `main` → `lib/index.js`，该校验不再误报。本仓库不发布 npm（npm 上的同名包属上游 `zhuoerbufan`）；如需核对入口，查看本仓库 `package.json` 的 `main` 字段（应为 `lib/index.js`）。
 
 ## 3. 装完看不到 `lunheng-article-pipeline` 技能
 

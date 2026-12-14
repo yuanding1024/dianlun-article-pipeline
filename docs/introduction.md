@@ -155,11 +155,12 @@ DSH 下的三个关键适配：
 ## 快速上手
 
 ```sh
-# 1) 安装到 profile
-dsh plugin --profile web add lunheng-article-pipeline
+# 1) 从 GitHub 克隆，再把本地目录装进 profile
+git clone https://github.com/yuanding1024/lunheng.git
+dsh plugin --profile web add "file:<lunheng 仓库绝对路径>"
 
-# 2) 加入 bundles 清单
-#    $DSH_HOME/profiles/web/package.json 的 dsh.profile.bundles 追加 "lunheng-article-pipeline"
+# 2) （旧版 dsh 才需要）手动把 "lunheng-article-pipeline" 追加进
+#    $DSH_HOME/profiles/web/package.json 的 dsh.profile.bundles
 
 # 3) 重启 dsh web
 ```
@@ -210,7 +211,7 @@ dsh plugin --profile web add lunheng-article-pipeline
 ## 获取方式
 
 - **GitHub（DSH bundle）**：https://github.com/yuanding1024/lunheng
-- **npm**：`lunheng-article-pipeline@dsh`（dist-tag `dsh` = 最新 DSH 迭代版）；锁定具体版本可写 `@20.1.0`
+- **npm**：本仓库不发布 npm（npm 上的 `lunheng-article-pipeline` 属于上游维护者 `zhuoerbufan`，与本仓库 v20 代码无关）
 - **历史版本线（独立化前）**：https://github.com/zuoyunlai/lunheng-article-pipeline
 
 ---

@@ -79,13 +79,11 @@
 
 ## 发布完整性
 
-- 发布走 **OIDC Trusted Publishing + `--provenance`**（`.github/workflows/publish.yml`），由 `v*` tag 触发；**禁止本地 `npm publish`**。
-- 发布前门禁（全部 fail-closed）跑在与发布身份隔离的只读 job `gates`（`permissions: contents: read`，不持 `id-token`、不读任何发布凭据）：构建一致性（`build-client --check`）→ 仓库一致性自检 → 单元/路由测试 → UI smoke → bundle smoke → 打包面检查（`npm pack --dry-run`）。`publish` job 以 `needs: gates` 依赖它，是**唯一**持 `id-token: write` 的 job。**ubuntu / windows 与 Node 22 / 24 矩阵**由 `.github/workflows/ci.yml` 的 `test` job 并行执行（macOS runner 免费额度常因容量排队失败，暂不纳入；POSIX 行为由 ubuntu 覆盖）；`ci.yml` 另有 `package-smoke` job 校验包内不含 credentials / `.env` / `run/` 等敏感文件。tag 与 `package.json` 版本不一致时发布 job 直接失败。
-- **幂等守卫**：目标版本已存在于 npm 时跳过发布。
-- **dist-tag 与发布后审计**：`dsh` dist-tag 仅在本次版本等于 registry `latest` 时前移，且为 best effort（无 dist-tag 权限只打印 warning，不阻断已完成的发布）；随后断言 `npm view <pkg>@<ver> gitHead` == 本次提交 SHA，不符即失败。
-- 历史版本 `2.5.2-dsh.8`–`.12` 为**本地手工发布、无 provenance**（已在 `CHANGELOG.md` 记录）；自 `2.5.2-dsh.13` 起恢复 tag + OIDC 流程。
-- **`NPM_TOKEN`**：当前 `publish.yml` 不引用任何长期 token（纯 OIDC）；若日后加兜底，治理纪律：① 细粒度 Automation token、只授本包写权限、最短有效期；② 定期轮换；③ 出现在聊天记录 / 日志 / 截图 / CI 输出即视为已泄露，立即 revoke 重发；④ 永不打印（仅经 `env:` 传递）；⑤ secret 名固定 `NPM_TOKEN`。**npm 侧前置条件**：npmjs.com → 本包 → Settings → Trusted Publishers 绑定本仓库的 `.github/workflows/publish.yml`，并勾选 `Allow npm dist-tag`（默认关闭）。**维护者故障排查**见 `skills/lunheng-article-pipeline/references/maintainers.md` §四。
+- **分发方式**：本仓库通过 **GitHub** 分发（`git clone` / Releases / tag），**不发布 npm**。npm 上的 `lunheng-article-pipeline` 属于另一位上游维护者 `zhuoerbufan`（仓库 `zuoyunlai/lunheng-article-pipeline-dsh`），与本仓库的 v20 代码无关，请勿混装。本仓库没有该 npm 包的发布权，因此 `.github/workflows/publish.yml`（OIDC 自动发布）已移除，`package.json` 设 `private: true` 防止误发。
+- **CI 门禁**（`.github/workflows/ci.yml`，push `main` / PR 触发）：**ubuntu / windows × Node 22 / 24** 上跑 — 构建一致性（`build-client --check`）→ 仓库一致性自检 → 单元/路由测试 → UI smoke → bundle smoke；另有 `package-smoke` job 用 `npm pack --dry-run` 校验包内不含 credentials / `.env` / `run/` 等敏感文件。macOS 因 runner 容量常排队失败，暂不纳入（POSIX 行为由 ubuntu 覆盖）。
+- **历史沿革（不再适用）**：上游 npm 线曾用 OIDC Trusted Publishing + `--provenance`、`dsh` dist-tag 与发布后 `gitHead` 审计；`2.5.2-dsh.8`–`.12` 为本地手工发布。上述流程属于 `zhuoerbufan` 维护的 npm 包，本仓库不再执行。
+- **维护者命令**：本地只跑 `node build/build-client.mjs --check`、`node skills/lunheng-article-pipeline/scripts/consistency-check.mjs` 与测试；打 tag 后推 GitHub 即可，**不要**执行 `npm publish`。
 
 ## 支持的版本
 
-仅**最新发布的版本**接受安全修复（`latest` / `dsh` dist-tag 指向的那一版）。
+仅**最新发布的 GitHub 版本**（仓库 `main` / 最新 tag）接受安全修复。

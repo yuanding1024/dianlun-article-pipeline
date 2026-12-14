@@ -44,7 +44,12 @@ assert.match(source, /var LH_DOC = \(function/, '文档模型应被注入到 fac
 assert.ok(mod.__v20 && mod.__v20.LH_L1, 'L1 核心应被注入并导出');
 assert.equal(mod.__v20.LH_L1.SCENARIOS.length, 30);
 assert.equal(mod.__v20.LH_L1.TONES.length, 9);
-assert.deepEqual(mod.__v20.LH_L1.MODELS.map((m) => m.code), ['deepseek', 'kimi']);
+assert.deepEqual(mod.__v20.LH_L1.MODELS.map((m) => m.code), ['deepseek', 'kimi', 'qwen', 'glm', 'openai', 'custom']);
+assert.equal(mod.__v20.LH_L1.MODELS.filter((m) => m.custom).length, 1, '阶段 14：只有一个自定义模型项');
+assert.equal(mod.__v20.LH_L1.MODELS[5].baseUrl, '', '自定义模型的地址只能由用户填');
+assert.equal(typeof mod.__v20.LH_L1.checkCustomBaseUrl, 'function', '阶段 14：自定义模型 URL 预检应导出');
+assert.equal(mod.__v20.LH_L1.MAX_CUSTOM_BASE_URL, 300);
+assert.equal(mod.__v20.LH_L1.MAX_CUSTOM_MODEL, 120);
 assert.equal(typeof mod.__v20.LH_L1.fetchStatus, 'function');
 assert.equal(typeof mod.__v20.LH_L1.saveKeys, 'function');
 assert.equal(typeof mod.__v20.LHConsole, 'function');
@@ -91,6 +96,13 @@ assert.equal(typeof mod.__v20.lhIsSaveShortcut, 'function', '阶段 7：Ctrl+S �
 assert.match(source, /var LH_EXPORT = \(function/, '导出片段应被注入到 factory 作用域');
 assert.ok(!/window\.confirm\([^)]*重新生成会覆盖/.test(source), '阶段 7 起不应再用原生 confirm 做覆盖确认');
 assert.match(source, /body\.lh-printing/, '打印样式应随包注入');
+
+// 阶段 14：自定义模型 UI 与一键清空表单（L1 控制台的 DOM 契约由 l1-ui-smoke 细化，这里只钉注入面）。
+assert.ok(source.includes('data-lh-custom-base-url'), '阶段 14：自定义模型 Base URL 输入应随包注入');
+assert.ok(source.includes('data-lh-custom-model'), '阶段 14：自定义模型 Model ID 输入应随包注入');
+assert.ok(source.includes('data-lh-clear-form'), '阶段 14：L1 一键清空表单按钮应随包注入');
+assert.ok(source.includes('确定要清空当前表单吗？（不会影响历史文稿）'), '阶段 14：清空确认文案应随包注入');
+assert.ok(!/window\.confirm\([^)]*确定要清空当前表单/.test(source), '清空表单的确认必须是自绘弹窗，不得用原生 confirm');
 
 // 阶段 4（UI 搬家）：dock 席位必须**零注册**；侧栏 + main 仍是唯一入口。
 assert.ok(!/\.inject\(\s*['"]conversation\.input\.dock['"]/.test(source), '阶段 4 起不应再 inject conversation.input.dock');

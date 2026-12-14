@@ -4,6 +4,74 @@
 > 版本号统一以 `package.json` 为准（当前 `20.0.0`）。
 > 更早的版本线（`2.5.2-dsh.*` 与 v19.x）发布在 npm 与历史仓库，未逐条迁移到这里。
 
+## 阶段 14 · 2026-11-27（未发布）
+
+### 新增
+
+- **多模型预设**：provider 从 2 个扩到 6 个（`deepseek` / `kimi` / `qwen` 通义千问 / `glm` 智谱 /
+  `openai` / `custom` 自定义模型），L1 模型下拉与「⚙️ 设置」弹窗同步列出 6 张卡；
+  环境变量兜底扩到 `DASHSCOPE_API_KEY`（兼容 `QWEN_API_KEY`）/ `ZHIPU_API_KEY`（兼容 `GLM_API_KEY`）/
+  `OPENAI_API_KEY`。
+- **自定义模型**：`model: "custom"` 时随请求带 `baseUrl`（≤300 字符）+ `modelId`（≤120 字符），
+  宿主按 OpenAI 兼容协议通用转发；Key 仍只从本机凭据文件读取，**请求体带 `apiKey` 一律 400**。
+  `/keys` 新增对象形状（`{ apiKey?, baseUrl?, model? }`），空 Key 表示保留原值，可只改地址/模型名。
+- **上游地址策略（安全）**：只允许 http/https；公网必须 https；拒 userinfo / 查询串 / 链路本地 /
+  云元数据 / 组播；私网默认拒（`LUNHENG_ALLOW_PRIVATE_UPSTREAM=1` 放开）；IPv4-mapped IPv6 还原后判定；
+  上游请求固定 `redirect:'error'`（3xx 不跟随）。**预设模型的地址只能来自本机凭据文件**，
+  请求体带 `baseUrl`/`modelId` 直接 400。
+- **L1 一键清空表单**：第 2 行新增【清空表单】+ 自绘确认层（「确定要清空当前表单吗？（不会影响历史文稿）」），
+  确认后场景/语气/模型/题目/字数/详细要求/真实素材（含自定义模型的地址与 Model ID）全部回默认值并落
+  `localStorage`；不动当前稿、历史文稿、Key 与授权标记。
+
+### 变更
+
+- `/status` 的 `version` 2 → 3；`providers` / `models` 扩到 6 项（`custom` 额外回显用户自己填的
+  `baseUrl`/`model`，仍不含 Key）；`draft.models` 同步 6 个 id。
+- `editProvider` 枚举扩到 8 个值（`auto` / `echo` + 6 个 provider id）；`auto` 顺序 = 下拉顺序。
+- `validateEditPayload` / `validateDraftPayload` 新增第二个参数 `{ allowPrivate }`（缺省 false），
+  错误码新增 `invalid-base-url` / `invalid-model-id`。
+- "op 必须是 …" 的报错文案补上 `humanize`。
+
+### 安全修复（交付前独立审计复核）
+
+- **地址不放宽兜底**：上游地址为空时不再回落 `api.deepseek.com`（否则 custom 的 Key 会被发给官方端点）；
+  凭据里显式配置的不合规地址不再替换成默认域名，而是置空 + `error: 'invalid-base-url'`，请求直接 400。
+- **`/keys` 收口**：预设 provider 只接受 Key，写 `baseUrl` / `model` 一律 400（防止把官方域名改成任意地址
+  形成持久凭据外送通道）；键名判定改 `Object.hasOwn`，`constructor` / `__proto__` 不再「假成功」。
+- **坏凭据不覆盖**：凭据文件解析失败 → 409 `credentials-unreadable`，先备份 `<file>.bak-<时间戳>`。
+- **脱敏按值**：`redact(text, secret)` 除 `sk-*` 外还会把本次实际使用的 Key 整串打码（覆盖智谱 / 千问形状）。
+- **客户端镜像补齐**：私网后缀补 `.lan` / `.home.arpa`；IPv6 字面量白名单改 `[23]xxx`（3xxx 也属 2000::/3）；
+  设置页 `/status` 回显值只在用户本次改过时才回写 L1 表单（避免覆盖未保存输入）。
+- 文档如实登记：Windows 下 `0700`/`0600` 不生效、写盘非原子（已由阶段 15 修复）。
+
+## 阶段 15 · 2026-11-27（开源前红队加固，未发布）
+
+完整报告：`docs/安全审计报告-开源前红队.md`。**4 个 P1 + 4 个 P2 全部修复**，4 项残余风险如实登记。
+
+### 安全修复
+
+- **CSRF 四道闸**（`/lunheng-doc`、`/lunheng-edit`、`/lunheng-panel`）：`Host` 必须是回环名（挡 DNS rebinding；
+  此前完全没校验 Host）→ 自定义头 → `Origin` 存在则必须同回环同端口（`Origin: null` 判失败）→
+  `Sec-Fetch-Site` 只允许 `same-origin`/`none`/缺省（此前只拦 `cross-site`，`same-site` 可过）。
+- **SSRF**：回环不再默认放行（`127.0.0.1`/`localhost`/`[::1]` 与私网共用 `LUNHENG_ALLOW_PRIVATE_UPSTREAM=1`），
+  云元数据地址永远拒；上游 `redirect:'error'` 保持。
+- **原子写**：`doc.json` 改为「独占临时文件 + `fsync` + rename」；**`rename` 失败不再退化成直接覆盖**
+  （旧逻辑会先把目标截断，磁盘满/断电时可把原稿变成空文件）。
+- **并发**：同一 `id` 写/删进程内串行化；`/save` 新增 `baseSavedAt`/`force` 与 `savedAt`，
+  基线不一致返回 **409 `conflict`**；客户端进入冲突态、停止自动重试，L2 头部给【以本窗口覆盖】。
+- **路径**：`id` 除白名单外显式拒绝结尾点/空格与 Windows 设备名（`CON`/`NUL`/`COM1`…）。
+- **异常兜底**：两条路由的 handler 外层兜底，逃逸异常只回 `{code:'internal',message:'服务器内部错误（已脱敏）'}`，
+  不再可能投出 Node 堆栈 / 本机路径；业务 500 改固定文案；全 JSON 响应加 `nosniff`。
+
+### 测试
+
+- `edit-route` 49 → **52**（CSRF 四缺口矩阵、恶意来源 POST 不触发上游、回环默认拒、兜底不泄露堆栈）
+- `doc-storage` 5 → **10**（CSRF 矩阵、路径穿越 16 种、409 冲突与 force、只读目标原子写保留原稿、兜底）
+- 新增 `panel-guard`（3 项：Host/Origin/Sec-Fetch-Site、只读 405、非本路由不认领）
+- `export` 25 → **27**（8 种 HTML 载荷 × 4 种块类型、链接/代码片段属性截断）
+- `l1-core` 46 → **49**（回环 warning 差异、`baseSavedAt`/`savedAt`、冲突停止重试、force 覆盖）
+- `l1-ui-smoke` 38 → **40**（conflict 徽标与覆盖按钮、L2 渲染防毒）
+
 ## 阶段 13 · 2026-11-25（未发布）
 
 ### 新增

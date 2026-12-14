@@ -281,7 +281,7 @@ test('新手引导：首次打开弹三步卡片，点「开始使用」后写 l
   assert.equal(findNodes(tree, (n) => n.props && n.props['data-lh-guide']).length, 0, '下次打开不再弹');
 });
 
-test('L1 设置弹窗：⚙️ 设置打开两个 Key 输入框，只读状态不回显 Key', async () => {
+test('L1 设置弹窗：⚙️ 设置打开 6 张卡（各一个 Key 输入框），只读状态不回显 Key', async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];
   try {
@@ -308,8 +308,11 @@ test('L1 设置弹窗：⚙️ 设置打开两个 Key 输入框，只读状态�
     const words = texts(tree).join('|');
     assert.match(words, /模型与 Key 设置/);
     assert.match(words, /已配置/);
+    const cards = findNodes(tree, (n) => n.props && n.props['data-lh-provider-card']);
+    assert.equal(cards.length, 6, '阶段 14：DeepSeek / Kimi / 通义千问 / 智谱 GLM / OpenAI / 自定义 共 6 张卡');
+    assert.deepEqual(cards.map((c) => c.props['data-lh-provider-card']), ['deepseek', 'kimi', 'qwen', 'glm', 'openai', 'custom']);
     const keyInputs = findNodes(tree, (n) => n.type === 'input' && n.props.type === 'password');
-    assert.equal(keyInputs.length, 2, 'DeepSeek / Kimi 各一个密码框');
+    assert.equal(keyInputs.length, 6, '每张卡各一个密码框（自定义那张另有 URL / Model ID 两个明文输入）');
     assert.equal(keyInputs[0].props.value, '', '不能回显已保存的 Key');
     assert.equal(calls[0].url, '/lunheng-edit/status');
   } finally {
@@ -1571,4 +1574,346 @@ test('L1 导入外部文本：粘贴即解析为 Block、立即落盘并直接�
     api.LH_L1.clearDoc();
     api.LH_L1.saveCfg(api.LH_L1.defaults());
   }
+});
+
+// ── 阶段 14：自定义模型 / 一键清空表单 ───────────────────────────────────────
+
+test('L1 自定义模型：模型下拉 6 项，选中后展开 URL / Model ID 两个输入框', () => {
+  api.LH_L1.markGuideSeen();
+  api.LH_L1.saveCfg(api.LH_L1.defaults());
+  const render = makeStatefulConsoleRenderer({});
+  let tree = render();
+
+  const select = findNodes(tree, (n) => n.type === 'select' && n.props['aria-label'] === '模型服务')[0];
+  assert.ok(select, '应有模型下拉');
+  const options = findNodes(select, (n) => n.type === 'option');
+  assert.deepEqual(options.map((o) => o.props.value), ['deepseek', 'kimi', 'qwen', 'glm', 'openai', 'custom']);
+  assert.match(textOf(options[4]), /OpenAI/);
+  assert.match(textOf(options[5]), /自定义模型/);
+  // 默认 deepseek：不展开自定义输入框。
+  assert.equal(findNodes(tree, (n) => n.props && n.props['data-lh-custom-base-url']).length, 0);
+  assert.equal(findNodes(tree, (n) => n.props && n.props['data-lh-custom-model']).length, 0);
+
+  select.props.onChange({ target: { value: 'custom' } });
+  tree = render();
+  let urlInput = findNodes(tree, (n) => n.props && n.props['data-lh-custom-base-url'] === '1')[0];
+  let modelInput = findNodes(tree, (n) => n.props && n.props['data-lh-custom-model'] === '1')[0];
+  assert.ok(urlInput, '选中自定义模型后应展开 Base URL 输入框');
+  assert.ok(modelInput, '选中自定义模型后应展开 Model ID 输入框');
+  assert.equal(urlInput.type, 'input');
+  assert.equal(modelInput.type, 'input');
+  assert.equal(urlInput.props.maxLength, 300);
+  assert.equal(modelInput.props.maxLength, 120);
+  assert.equal(urlInput.props['aria-label'], '自定义模型 Base URL');
+  assert.equal(modelInput.props['aria-label'], '自定义模型 Model ID');
+  assert.equal(urlInput.props.value, '');
+  assert.match(texts(tree).join('|'), /公网地址必须 https/);
+
+  // 输入写进 cfg 并落 localStorage；写错的 http 公网地址立刻给策略原因。
+  urlInput.props.onChange({ target: { value: 'http://example.com/v1' } });
+  tree = render();
+  assert.equal(api.LH_L1.loadCfg().customBaseUrl, 'http://example.com/v1');
+  assert.match(texts(tree).join('|'), /公网地址必须使用 https/);
+  assert.ok(findNodes(tree, (n) => n.props && n.props['data-lh-custom-url-err'] === '1').length >= 1, '写错应是错误提示');
+
+  // 私网地址不是校验失败：客户端放行 + 中性提示（宿主未设 env 才拒）。
+  urlInput = findNodes(tree, (n) => n.props && n.props['data-lh-custom-base-url'] === '1')[0];
+  urlInput.props.onChange({ target: { value: 'https://10.0.0.5/v1' } });
+  tree = render();
+  assert.equal(api.LH_L1.loadCfg().customBaseUrl, 'https://10.0.0.5/v1');
+  assert.equal(findNodes(tree, (n) => n.props && n.props['data-lh-custom-url-err']).length, 0, '私网不是错误');
+  const warn = findNodes(tree, (n) => n.props && n.props['data-lh-custom-url-warn'] === '1')[0];
+  assert.ok(warn, '私网地址应渲染中性提示');
+  assert.match(textOf(warn), /LUNHENG_ALLOW_PRIVATE_UPSTREAM/);
+  assert.equal(typeof warn.props.style, 'object');
+  assert.notEqual(warn.props.style.color, undefined);
+
+  modelInput = findNodes(tree, (n) => n.props && n.props['data-lh-custom-model'] === '1')[0];
+  modelInput.props.onChange({ target: { value: 'my-model' } });
+  tree = render();
+  assert.equal(api.LH_L1.loadCfg().customModel, 'my-model');
+
+  // 切回预设模型：两个输入框收起（旧值仍保留在 cfg 里，但不参与请求/校验）。
+  findNodes(tree, (n) => n.type === 'select' && n.props['aria-label'] === '模型服务')[0]
+    .props.onChange({ target: { value: 'deepseek' } });
+  tree = render();
+  assert.equal(findNodes(tree, (n) => n.props && n.props['data-lh-custom-base-url']).length, 0);
+  assert.equal(findNodes(tree, (n) => n.props && n.props['data-lh-custom-model']).length, 0);
+  api.LH_L1.saveCfg(api.LH_L1.defaults());
+});
+
+test('L1 一键清空表单：自绘确认层固定文案，确定后落默认值，取消不清空', () => {
+  api.LH_L1.markGuideSeen();
+  api.LH_L1.grantConsent();
+  const doc = api.LH_L1.makeDoc('# 旧稿\n\n旧正文。', { topic: '旧题' });
+  doc.project = '20261127-120000';
+  api.LH_L1.setDoc(doc, { autosave: false });
+  api.LH_L1.saveCfg(Object.assign(api.LH_L1.defaults(), {
+    scenario: 'review',
+    tone: 'humorous',
+    model: 'custom',
+    topic: '题目残留',
+    words: 4000,
+    requirements: '要求残留',
+    rawMaterial: '素材残留',
+    customBaseUrl: 'https://api.example.com/v1',
+    customModel: 'my-model',
+  }));
+  const render = makeStatefulConsoleRenderer({ mode: 'main' });
+  let tree = render();
+
+  const clearBtn = findNodes(tree, (n) => n.type === 'button' && n.props['data-lh-clear-form'] === '1')[0];
+  assert.ok(clearBtn, '「生成初稿」右侧应有【清空表单】');
+  assert.equal(textOf(clearBtn), '清空表单');
+  assert.equal(clearBtn.props.type, 'button');
+  assert.equal(clearBtn.props.title, '清空题目、要求、素材等表单内容（不影响历史文稿）');
+  assert.equal(clearBtn.props.disabled, false, '非生成中不禁用');
+
+  // 点击不直接清空：先弹自绘确认层，文案与原型固定一致。
+  clearBtn.props.onClick();
+  tree = render();
+  const dialog = findNodes(tree, (n) => n.props && n.props.role === 'dialog' && n.props['aria-label'] === '清空表单')[0];
+  assert.ok(dialog, '应弹出自绘确认层');
+  assert.equal(dialog.props['aria-modal'], 'true');
+  assert.match(texts(dialog).join('|'), /确定要清空当前表单吗？（不会影响历史文稿）/);
+  assert.equal(api.LH_L1.loadCfg().topic, '题目残留', '确认之前不得清空');
+
+  // 取消：关层、表单原样。
+  findButton(dialog, '取消').props.onClick();
+  tree = render();
+  assert.equal(findNodes(tree, (n) => n.props && n.props['aria-label'] === '清空表单').length, 0);
+  assert.equal(api.LH_L1.loadCfg().topic, '题目残留');
+
+  // 再点 → 确定清空：cfg 落回 defaults（含 custom 两字段），给内联提示。
+  findNodes(tree, (n) => n.type === 'button' && n.props['data-lh-clear-form'] === '1')[0].props.onClick();
+  tree = render();
+  findNodes(tree, (n) => n.type === 'button' && n.props['data-lh-clear-confirm'] === '1')[0].props.onClick();
+  tree = render();
+  assert.deepEqual(api.LH_L1.loadCfg(), api.LH_L1.defaults(), '确定后落 localStorage（刷新仍是默认值）');
+  assert.equal(api.LH_L1.loadCfg().customBaseUrl, '');
+  assert.equal(api.LH_L1.loadCfg().customModel, '');
+  assert.match(texts(tree).join('|'), /表单已清空/);
+  // 不动的那些：当前 doc / consent / guide。
+  assert.equal(api.LH_L1.getDoc(), doc, '清空表单不得动当前 doc');
+  assert.equal(api.LH_L1.hasConsent(), true);
+  assert.equal(api.LH_L1.hasSeenGuide(), true);
+  api.LH_L1.clearDoc();
+  api.LH_L1.saveCfg(api.LH_L1.defaults());
+});
+
+test('L1 一键清空：生成中按钮禁用，避免清掉正在用的输入', async () => {
+  api.LH_L1.markGuideSeen();
+  api.LH_L1.grantConsent();
+  api.LH_L1.clearDoc();
+  api.LH_L1.saveCfg(Object.assign(api.LH_L1.defaults(), { topic: '题目' }));
+  const originalFetch = globalThis.fetch;
+  const render = makeStatefulConsoleRenderer({ mode: 'main' });
+  try {
+    globalThis.fetch = () => new Promise(() => {}); // 永不返回：只验证 busy 态
+    effectCleanups.length = 0;
+    let tree = render();
+    findButton(tree, '生成初稿').props.onClick();
+    tree = render();
+    const clearBtn = findNodes(tree, (n) => n.type === 'button' && n.props['data-lh-clear-form'] === '1')[0];
+    assert.ok(clearBtn, '生成中按钮仍在 DOM（只是禁用）');
+    assert.equal(clearBtn.props.disabled, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const cleanup of effectCleanups.splice(0)) { try { cleanup(); } catch { /* noop */ } }
+    api.LH_L1.clearDoc();
+    api.LH_L1.saveCfg(api.LH_L1.defaults());
+  }
+});
+
+test('L1 设置弹窗：自定义三输入从 /status 回显 URL/Model，Key 永不回显，保存走形状 B', async () => {
+  api.LH_L1.markGuideSeen();
+  api.LH_L1.saveCfg(api.LH_L1.defaults());
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  try {
+    globalThis.fetch = async (url, init) => {
+      calls.push({ url: String(url), init });
+      if (String(url).indexOf('/status') >= 0) {
+        return new Response(JSON.stringify({
+          ok: true,
+          providers: {
+            deepseek: { configured: true, source: 'file', model: 'deepseek-chat' },
+            custom: { configured: true, source: 'file', model: 'my-model', baseUrl: 'https://api.example.com/v1' },
+          },
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({ ok: true, configured: { custom: true } }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+    effectCleanups.length = 0;
+    const render = makeStatefulConsoleRenderer({});
+    let tree = render();
+    findButton(tree, '⚙️ 设置').props.onClick();
+    await waitFor(() => calls.length >= 1, 'status 请求');
+    await new Promise((r) => setTimeout(r, 0));
+    tree = render();
+
+    const customCard = findNodes(tree, (n) => n.props && n.props['data-lh-provider-card'] === 'custom')[0];
+    assert.ok(customCard, '设置弹窗应有「自定义模型」卡');
+    const inputs = findNodes(customCard, (n) => n.type === 'input');
+    assert.equal(inputs.length, 3, '自定义模型卡：Base URL / Model ID / Key 三输入（契约 §7）');
+    const urlInput = findNodes(customCard, (n) => n.props['data-lh-custom-base-url'] === '1')[0];
+    const modelInput = findNodes(customCard, (n) => n.props['data-lh-custom-model'] === '1')[0];
+    const keyInput = inputs.find((n) => n.props.type === 'password');
+    assert.ok(urlInput && modelInput && keyInput);
+    assert.equal(urlInput.props.value, 'https://api.example.com/v1', 'baseUrl 从 /status 回显（非密值）');
+    assert.equal(modelInput.props.value, 'my-model', 'modelId 从 /status 回显');
+    assert.equal(keyInput.props.value, '', 'Key 永不回显');
+    // 打开设置就顺手预填 L1 表单：配好自定义模型后回 L1 不必再手抄。
+    assert.equal(api.LH_L1.loadCfg().customBaseUrl, 'https://api.example.com/v1');
+    assert.equal(api.LH_L1.loadCfg().customModel, 'my-model');
+
+    // 私网地址在设置页只给中性提示，不当校验失败。
+    urlInput.props.onChange({ target: { value: 'https://192.168.1.5/v1' } });
+    tree = render();
+    let warn = findNodes(tree, (n) => n.props && n.props['data-lh-custom-url-warn'] === '1')[0];
+    assert.ok(warn, '设置页也应给私网中性提示');
+    assert.match(textOf(warn), /LUNHENG_ALLOW_PRIVATE_UPSTREAM/);
+
+    // 改 URL + 只填自定义 Key：形状 B 三个字段一起上行；没填 Key 的预设模型不上行。
+    let customCardNow = findNodes(tree, (n) => n.props && n.props['data-lh-provider-card'] === 'custom')[0];
+    const urlInputNow = findNodes(customCardNow, (n) => n.props['data-lh-custom-base-url'] === '1')[0];
+    urlInputNow.props.onChange({ target: { value: 'https://proxy.example.com/v1' } });
+    tree = render();
+    customCardNow = findNodes(tree, (n) => n.props && n.props['data-lh-provider-card'] === 'custom')[0];
+    const keyInputNow = findNodes(customCardNow, (n) => n.type === 'input' && n.props.type === 'password')[0];
+    keyInputNow.props.onChange({ target: { value: 'sk-custom-12345678' } });
+    tree = render();
+    findButton(tree, '保存 Key').props.onClick();
+    await waitFor(() => calls.some((c) => c.url === '/lunheng-edit/keys'), 'keys 请求');
+    await new Promise((r) => setTimeout(r, 0));
+    const keyCall = calls.find((c) => c.url === '/lunheng-edit/keys');
+    assert.deepEqual(JSON.parse(keyCall.init.body), {
+      keys: {
+        custom: { apiKey: 'sk-custom-12345678', baseUrl: 'https://proxy.example.com/v1', model: 'my-model' },
+      },
+    });
+    tree = render();
+    assert.match(texts(tree).join('|'), /已保存到本机凭据文件/);
+    // 保存后立即写进 L1 的 cfg（P1：不必回表单再抄一遍）。
+    assert.equal(api.LH_L1.loadCfg().customBaseUrl, 'https://proxy.example.com/v1');
+    assert.equal(api.LH_L1.loadCfg().customModel, 'my-model');
+    const pwds = findNodes(tree, (n) => n.type === 'input' && n.props.type === 'password');
+    assert.ok(pwds.length === 6 && pwds.every((n) => n.props.value === ''), '保存后清空所有 Key 输入框');
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const cleanup of effectCleanups.splice(0)) { try { cleanup(); } catch { /* noop */ } }
+    api.LH_L1.saveCfg(api.LH_L1.defaults());
+  }
+});
+
+// ── 阶段 14/15 加固：双窗口保存冲突 / 渲染防毒 ──────────────────────────────
+
+test('L2 保存冲突：徽标「另一窗口已更新」+ 内联提示 +【以本窗口覆盖】走 saveNow({force:true})', async () => {
+  api.LH_L1.clearDoc();
+  api.LH_L1.resetAllEdits();
+  const doc = api.LH_L1.makeDoc('# 冲突稿\n\n正文。', { topic: '题目' });
+  doc.project = api.LH_L1.makeProjectId();
+  api.LH_L1.setDoc(doc, { autosave: false });
+
+  const originalFetch = globalThis.fetch;
+  const originalSaveNow = api.LH_L1.saveNow;
+  const forceArgs = [];
+  let forceMode = false;
+  try {
+    globalThis.fetch = async () => {
+      if (forceMode) {
+        return new Response(JSON.stringify({ ok: true, savedAt: 1700000000888 }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ error: { code: 'conflict', message: '另一个窗口已保存更新版本' } }), {
+        status: 409,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+
+    // 先用真实 saveNow 撞出 conflict 态（这也是任务栏/后台自动保存会遇到的同一条路径）。
+    await api.LH_L1.saveNow();
+    assert.equal(api.LH_L1.getSaveState().state, 'conflict');
+
+    effectCleanups.length = 0;
+    const render = makeStatefulDocViewRenderer(doc);
+    let tree = render();
+    let badge = findNodes(tree, (n) => n.props && n.props['data-lh-save-state'])[0];
+    assert.ok(badge, '头部应有保存状态徽标');
+    assert.equal(badge.props['data-lh-save-state'], 'conflict');
+    assert.equal(textOf(badge), '另一窗口已更新', '冲突徽标文案');
+    const hint = findNodes(tree, (n) => n.props && n.props['data-lh-save-conflict'] === '1')[0];
+    assert.ok(hint, '冲突时应有内联提示');
+    assert.match(textOf(hint), /另一个窗口已保存了更新版本/);
+    const forceBtn = findNodes(hint, (n) => n.type === 'button' && n.props['data-lh-force-save'] === '1')[0];
+    assert.ok(forceBtn, '提示旁应有【以本窗口覆盖】按钮');
+    assert.equal(textOf(forceBtn), '以本窗口覆盖');
+
+    // 点击必须走 force，而不是普通保存（普通保存会再撞 409）。
+    api.LH_L1.saveNow = function (opts) {
+      forceArgs.push(opts);
+      forceMode = true;
+      return originalSaveNow.call(api.LH_L1, opts);
+    };
+    forceBtn.props.onClick();
+    await waitFor(() => api.LH_L1.getSaveState().state === 'saved', 'force 覆盖保存完成');
+    assert.equal(forceArgs.length, 1);
+    assert.equal(forceArgs[0].force, true, '必须是 saveNow({force:true})');
+
+    tree = render();
+    assert.equal(findNodes(tree, (n) => n.props && n.props['data-lh-save-conflict']).length, 0, '覆盖成功后冲突提示应消失');
+    badge = findNodes(tree, (n) => n.props && n.props['data-lh-save-state'])[0];
+    assert.equal(badge.props['data-lh-save-state'], 'saved');
+    assert.match(texts(tree).join('|'), /已强制覆盖保存|已保存/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    api.LH_L1.saveNow = originalSaveNow;
+    for (const cleanup of effectCleanups.splice(0)) { try { cleanup(); } catch { /* noop */ } }
+    api.LH_L1.clearDoc();
+    api.LH_L1.resetAllEdits();
+  }
+});
+
+test('L2 渲染防毒：正文 HTML 与 javascript: 链接只当纯文本，不产生 script/img/危险属性', () => {
+  api.LH_L1.clearDoc();
+  const evil = '# 恶意稿\n\n<script>alert(1)</script>\n\n<img src=x onerror=alert(1)>\n\n[x](javascript:alert(1))';
+  const doc = api.LH_L1.makeDoc(evil, { topic: '题目' });
+  // 再手工塞一个含原始 HTML 的块：不依赖解析器是否替我们清洗，渲染层必须自己守住。
+  doc.blocks.push({
+    id: 'b9-9',
+    type: 'paragraph',
+    text: '<script>alert(2)</script><img src=x onerror=alert(2)>',
+    rev: 0,
+    src: 'model',
+    history: [],
+  });
+  const tree = api.LHDocView({ doc });
+
+  // 1) 树里不能出现任何可执行/可加载元素。
+  const tags = [];
+  walk(tree, (n) => { if (typeof n.type === 'string') tags.push(n.type); });
+  for (const bad of ['script', 'img', 'iframe', 'object', 'embed', 'link', 'style', 'svg']) {
+    assert.equal(tags.includes(bad), false, `不得渲染 <${bad}> 元素`);
+  }
+  assert.equal(findNodes(tree, (n) => n.type === 'a').length, 0, 'javascript: 链接不能变成可点 <a>');
+
+  // 2) 文本必须是原样字符串（HTML 标签以文字出现）。
+  const allText = texts(tree).join('|');
+  assert.match(allText, /<script>alert\(1\)<\/script>/, 'script 标签只能作为文字出现');
+  assert.match(allText, /<img src=x onerror=alert\(1\)>/, 'img 标签同样只能当文字');
+  assert.match(allText, /\[x\]\(javascript:alert\(1\)\)/, 'Markdown 链接语法保持原样，不解析成链接');
+  assert.match(allText, /<script>alert\(2\)<\/script>/, '手工构造的正文块同样按文本渲染');
+
+  // 3) 全树不得出现 dangerouslySetInnerHTML。
+  const dangerous = [];
+  walk(tree, (n) => {
+    if (n.props && Object.prototype.hasOwnProperty.call(n.props, 'dangerouslySetInnerHTML')) dangerous.push(n);
+  });
+  assert.equal(dangerous.length, 0, '渲染一律走 React 文本子节点');
+  api.LH_L1.clearDoc();
 });

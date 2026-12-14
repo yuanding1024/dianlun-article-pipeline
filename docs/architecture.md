@@ -68,12 +68,28 @@ Mermaid 源码 4 张图（装载面 / 编排面 / 门禁面 / 修订回环）：
 | `lib/guard.js` **机制文件写保护** | 经 `ctx.tools.guard()` 全局否决命中**受保护根**的写调用（技能副本 / `lib/` / 仓库 `scripts/` / `cordis.patch.yml`；写工具**与**登记过的写参数） | 开 | 主人授权：env `LUNHENG_ALLOW_MECH_EDIT=1`（或 profile 里的同名开关） |
 | `lib/tools.js` **原生工具 ×4** | `lunheng_m_gate` / `lunheng_char_count` / `lunheng_handoff_check` / `lunheng_ethics_sanitize`（前三个薄包装随包脚本；`m_gate` 可写门报告，受**可写范围围栏**） | 宿主有 `tools` 服务即注册 | 宿主不含 `tools` 服务时自动降级 |
 | `lib/commands.js` **人类命令** | `/lunheng-status`（读单项目进展）/ `/lunheng-stats`（跨项目遥测看板）/ 子技能侧的 `/lunheng-*` 路由 | 开 | 无需开关 |
-| `lib/panel.mjs` **运行面板（只读 HTTP 读面）** | 在宿主 `ctx.webServer` 上挂 `prefix` 路由 `/lunheng-panel/*`：`/ping`、`/plugin-info`（插件详情只读信息面）、`/projects`、`/snapshot`、`/file`（只读下载项目内产物）、`/events`（SSE） | **开**（v18.93.0 起「装完即用」） | `Config.panel: false` 或 `LUNHENG_PANEL=0` |
-| `lib/edit.mjs` **模型桥（v20 阶段 2/3/4 + BYOK）** | 在宿主 `ctx.webServer` 上挂**独立** `prefix` 路由 `/lunheng-edit`：`GET /status`（只读状态，不回传 Key）、`POST /edit`（SSE 流式段落改写）、`POST /draft`（SSE 流式初稿，输出 Markdown）、`POST /keys`（合并写入本地凭据，响应只回 `configured`）。凭据支持 `{deepseek,kimi}` 嵌套或旧平铺格式；读文件或 `DEEPSEEK_API_KEY` / `MOONSHOT_API_KEY`；按请求 `model` 路由到 DeepSeek `https://api.deepseek.com` 或 Kimi `https://api.moonshot.cn/v1`；一个 Key 都没有时 echo（不联网） | **开**（默认；无 Key 只 echo） | `Config.edit: false` 或 `LUNHENG_EDIT=0`；`editProvider` 可强制 `echo` / `deepseek` / `kimi` |
-| `lib/storage.mjs` **本地文稿仓库（v20 阶段 6）** | 在宿主 `ctx.webServer` 上挂**独立** `prefix` 路由 `/lunheng-doc`：`POST /save`（写 `<工作区>/run/<id>/doc.json`）、`GET /list`、`GET /read?id=`、`POST /delete?id=`。id 白名单 + `run-path-fence` 物理层校验；1 MB 请求体；只写/删 doc.json，不碰其它 run 产物；工作区根来自 `panelRoots(ctx)` | **开**（默认） | `Config.docStorage: false` 或 `LUNHENG_DOC_STORAGE=0` |
+| `lib/panel.mjs` **运行面板（只读 HTTP 读面）** | 在宿主 `ctx.webServer` 上挂 `prefix` 路由 `/lunheng-panel/*`：`/ping`、`/plugin-info`（插件详情只读信息面）、`/projects`、`/snapshot`、`/file`（只读下载项目内产物）、`/events`（SSE）。**阶段 15 起**：Host 回环 + Origin 同源 + `Sec-Fetch-Site` 闸门（与两条写面同口径） | **开**（v18.93.0 起「装完即用」） | `Config.panel: false` 或 `LUNHENG_PANEL=0` |
+| `lib/edit.mjs` **模型桥（v20 阶段 2/3/4 + BYOK + 阶段 14/15）** | 在宿主 `ctx.webServer` 上挂**独立** `prefix` 路由 `/lunheng-edit`：`GET /status`（只读状态，不回传 Key）、`POST /edit`（SSE 流式段落改写）、`POST /draft`（SSE 流式初稿，输出 Markdown）、`POST /keys`（合并写入本地凭据，响应只回 `configured`）。凭据支持六段嵌套（`deepseek` / `kimi` / `qwen` / `glm` / `openai` / `custom`）或旧平铺格式；按请求 `model` 路由到对应 OpenAI 兼容端点（`custom` 的地址逐条过 `validateUpstreamBaseUrl`：https-only 公网、拒链路本地/云元数据、**回环与私网默认拒**（`LUNHENG_ALLOW_PRIVATE_UPSTREAM=1` 才放开）、`redirect:'error'`）；请求体不接受 `apiKey`，预设模型也不接受 `baseUrl`/`modelId`；**四道闸**：Host 回环 → 自定义头 → Origin 同源 → `Sec-Fetch-Site` 白名单；handler 外层兜底不投堆栈；一个 Key 都没有时 echo（不联网） | **开**（默认；无 Key 只 echo） | `Config.edit: false` 或 `LUNHENG_EDIT=0`；`editProvider` 可强制 `echo` / 任一 provider id（含 `custom`） |
+| `lib/storage.mjs` **本地文稿仓库（v20 阶段 6 / 阶段 15 加固）** | 在宿主 `ctx.webServer` 上挂**独立** `prefix` 路由 `/lunheng-doc`：`POST /save`（写 `<工作区>/run/<id>/doc.json`，带 `baseSavedAt`/`force` 并发控制）、`GET /list`、`GET /read?id=`、`POST /delete?id=`。id 白名单 + 拒 Windows 设备名/结尾点 + `run-path-fence` 三层校验；写盘「独占临时文件 + fsync + rename，失败不覆盖」；同一 id 串行化；1 MB 请求体；只写/删 doc.json；四道闸同模型桥；错误统一脱敏 + `nosniff` | **开**（默认） | `Config.docStorage: false` 或 `LUNHENG_DOC_STORAGE=0` |
 | `lib/client.js` + L1/L2 | 浏览器半边：**L1 表单与 L2 预览台共用 `sidebar.panellist` + `main`**（点侧栏「论衡运行」进入表单，生成后原地切预览；**不占用** `conversation.input.dock`）；L1 = 30 个分组场景 + 语气 + 模型 + 长要求 + **真实背景/素材** + ⚙️ Key 设置 +「切换工作台」，有旧稿时用自绘「新建 / 覆盖」二选一弹窗（新建换秒级 `projectId`、旧稿留历史；覆盖沿用原 id）；预览台 = 280px 大纲 + 历史文稿 + 分块正文 + 悬停【扩写/精简/学术化/重写】+ **双击段落直接编辑** + diff + 撤销 +「切换工作台」+ **导出下拉（Word `.doc` / PDF 打印 / Markdown / TXT，零依赖，见 `src/parts/50-export.js`）** + Ctrl/Cmd+S 手动保存。草稿主存储为 `/lunheng-doc`（2 s 防抖 autosave + 失焦 flush + `saveNow()` 立即落盘），localStorage 仅降级备份；生成/改写走 `/lunheng-edit`，Key 只经 `/keys` 上行、不回显 | 随面板 | 同面板 |
 
 **共同口径**：以上模块都**零第三方依赖**；除模型桥（仅在用户点生成/改写时把**当前段落或题目**发往用户配置的模型服务）外，**不主动外发网络请求**；项目数据面默认只读，**唯一客户端写面 = `/lunheng-doc` 写 `run/<id>/doc.json`**。写盘例外逐条写明：`lunheng_m_gate` 传 `report` 时写门报告（受可写范围围栏）；面板注册与诊断经 `writePanelStatus()` 写 `lunheng-panel-status.json`（不含项目内容）；监听器默认只标记。所有路径判定统一走 `lib/run-path-fence.mjs` 的**三层围栏**（词法 → 结构 → realpath 物理层），**新入口不得自写一套**（审计 §优化方向 2）。逐项信任边界与残余风险见 [`SECURITY.md`](../SECURITY.md)。
+
+## v20 阶段 14 增补（多模型预设 / 自定义模型 / 一键清空表单）
+
+阶段 14 **没有新增 HTTP 路由、没有新增写面**，只是把既有 `/lunheng-edit` 的 provider 从 2 个扩到 6 个，
+并把「用户可填地址」这一唯一的新外发目标收窄到 `model: "custom"` 一条路径：
+
+| 关注点 | 落点 | 机制 |
+|---|---|---|
+| provider 表 | `lib/edit.mjs` 的 `PROVIDERS` / `MODELS` | deepseek / kimi / qwen（通义千问）/ glm（智谱）/ openai / custom；顺序即下拉顺序，`custom` 的 baseUrl/model 留空；`normalizeModel` 同时认 id 与各家默认模型名（空串不再落成 custom） |
+| 地址策略 | `lib/edit.mjs` 的 `validateUpstreamBaseUrl` / `chatCompletionsUrl` | 只允许 http/https；公网必须 https（http 只给回环，或「放开私网 + 目标确为私网」）；拒 userinfo / query / 链路本地 / 云元数据 / 组播；私网默认拒（`LUNHENG_ALLOW_PRIVATE_UPSTREAM=1` 放开）；IPv4-mapped IPv6 还原后判定；剥末尾 `/` 与误粘的 `/chat/completions`；上游 `redirect:'error'` |
+| 请求面 | `validateEditPayload` / `validateDraftPayload` + `readUpstreamTarget` | 预设模型带 `baseUrl`/`modelId` → 400；任何请求带 `apiKey` → 400；`custom` 必须带地址与 Model ID，`keyName` 只允许与 `model` 相同 |
+| 写面 | `/keys`（形状 A 字符串 / 形状 B `{apiKey, baseUrl, model}`） | 键名白名单；`custom` 首次写 Key 必须同时给地址与模型名；响应仍只回 `configured` |
+| 客户端 | `20-l1-core.js` + `30-l1-console.js` | `MODELS` 6 项；cfg 增 `customBaseUrl`/`customModel`；`checkCustomBaseUrl` 做 UX 预检（宿主是权威）；两个 `build*Request` 只在 custom 时带地址字段；设置弹窗 6 张卡；L1 第 2 行新增【清空表单】+ 自绘确认层（`data-lh-clear-form`），确认后 `defaults()` 落 localStorage，不动当前稿与历史文稿 |
+
+安全口径与残余风险登记在 [`SECURITY.md`](../SECURITY.md)「自定义上游地址」一节；接口细节见
+[`阶段14-自定义模型与一键清空.md`](阶段14-自定义模型与一键清空.md)。
 
 ## v20 阶段 13 增补（纯文本复制）
 

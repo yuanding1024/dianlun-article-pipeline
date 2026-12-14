@@ -133,10 +133,10 @@ node build/build-client.mjs --check
 
 - 设计：[`docs/L1控制台-BYOK改造.md`](docs/L1控制台-BYOK改造.md)。
 - 场景库 30 个（分 9 组）：思政思想、学习心得、学业论文、学业报告、实习实践、演讲发言、校园活动、申请公文、其他/通用。
-- 语气 5 档；模型 DeepSeek / Kimi；字数下限 300。
+- 语气 9 档；模型 6 个 provider（DeepSeek / Kimi / 通义千问 / 智谱 GLM / OpenAI + 自定义模型）；字数下限 300。
 - 详细要求改为多行 textarea，上限 5000 字，原样拼进 `/draft` prompt。
-- `⚙️ 设置` 弹窗：POST `/lunheng-edit/keys` 写本机凭据，Key 不回显、不进日志。
-- 宿主 `/edit` `/draft` 接收 `model`；DeepSeek `deepseek-chat` / Kimi `moonshot-v1-8k`。
+- `⚙️ 设置` 弹窗：POST `/lunheng-edit/keys` 写本机凭据（阶段 14 起支持 `{apiKey, baseUrl, model}`），Key 不回显、不进日志。
+- 宿主 `/edit` `/draft` 接收 `model`；`custom` 另带 `baseUrl` + `modelId`，地址过 `validateUpstreamBaseUrl`。
 - `doc.meta` 新增 `scenario` / `tone` / `model` / `requirements`。
 - 测试：多模型路由、`/keys` 写盘不回显、长 prompt、meta 四字段；全量 **88 项**。
 
@@ -186,6 +186,6 @@ node build/build-client.mjs --check
 - [x] 阶段 3：Level 1 控制台 + L2 只读预览（分屏、大纲、块渲染、导出、打开/返回）
 - [x] 阶段 4：UI 搬家（dock → main）+ 悬停【扩写/精简/学术化/重写】+ 逐段流式改写 + 大纲导航 + diff 渲染
 - [x] 阶段 5：接受/拒绝写回、块级撤销栈（上限 20）、`undoLast`（Ctrl/Cmd+Z）；保存状态仍为 localStorage
-- [x] L1 BYOK：29 场景 / 5 语气 / DeepSeek+Kimi / 5000 字要求 / ⚙️ 设置写 Key / meta 四字段
+- [x] L1 BYOK：30 场景 / 9 语气 / 六模型（含自定义模型）/ 5000 字要求 / ⚙️ 设置写 Key / meta 四字段
 - [x] 阶段 6：`doc.json` 本地存盘（2s autosave）/ 历史文稿列表 / 切换工作台
 - [ ] 阶段 7（可选）：导出交付、大纲拖拽 / 分栏拖拽、projectId 秒级精度与多工作区

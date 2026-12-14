@@ -676,3 +676,64 @@ test('exports.__v20：part 50 自己补挂 LH_EXPORT（part 40 先求值拿不�
   assert.equal(bundled.LH_EXPORT.VERSION, '20.0.0');
   assert.equal(bundled.LH_EXPORT.FORMATS.length, 4);
 });
+
+// ── 13. 导出防毒：AI / 导入文本里的 HTML 载荷一律转义（开源前红队加固）──────
+
+test('导出防毒：script / img onerror / 属性截断 / </script> 全部按文字输出', () => {
+  const payloads = [
+    '<script>alert(1)</script>',
+    '<img src=x onerror=alert(1)>',
+    '<svg/onload=alert(1)>',
+    '</script><script>alert(1)</script>',
+    '<a href="javascript:alert(1)">x</a>',
+    '<iframe src="https://evil.example"></iframe>',
+    '<style>body{background:url(javascript:alert(1))}</style>',
+    '<b onmouseover="alert(1)">粗</b>',
+  ];
+
+  for (const payload of payloads) {
+    // 段落 / 标题 / 引用 / raw 四种落点都走同一套转义。
+    for (const block of [
+      { id: 'b1', type: 'paragraph', text: payload },
+      { id: 'b2', type: 'heading', level: 2, text: payload },
+      { id: 'b3', type: 'quote', text: payload },
+      { id: 'b4', type: 'raw', raw: payload },
+    ]) {
+      const html = LH_EXPORT.toBodyHtml({ blocks: [block] });
+      assert.ok(!/<script|<img|<svg|<iframe|<style/i.test(html), `${block.type} 未转义：${payload}`);
+      assert.ok(!/<a [^>]*javascript:/i.test(html), `${block.type} 出现恶意 href：${payload}`);
+      assert.ok(html.includes('&lt;') || html.includes('&amp;lt;'), `${block.type} 应留下转义后的文字：${payload}`);
+    }
+  }
+
+  // 代码块只做纯文本转义，另一个入口也不能漏。
+  const codeDoc = { blocks: [{ id: 'c1', type: 'code', text: '</script><img src=x onerror=alert(1)>' }] };
+  const codeHtml = LH_EXPORT.toBodyHtml(codeDoc);
+  assert.ok(!/<img|<script/i.test(codeHtml));
+  assert.match(codeHtml, /&lt;\/script&gt;/);
+
+  // 完整 Word 文档：整篇里不得出现可执行标签（<style> 是我们自己的白名单块）。
+  const doc = {
+    title: '<script>alert(1)</script>',
+    blocks: [{ id: 'b1', type: 'heading', level: 1, text: '<img src=x onerror=alert(1)>' }],
+  };
+  const word = LH_EXPORT.toWordHtml(doc);
+  const bodyPart = word.slice(word.indexOf('<body'));
+  assert.ok(!/<script|<img/i.test(bodyPart), 'Word 正文不得带载荷');
+  assert.match(word, /&lt;script&gt;/);
+  assert.ok(word.includes('&lt;img src=x onerror=alert\(1\)&gt;'));
+});
+
+test('导出防毒：链接标签本身也被转义，属性无法被截断', () => {
+  // 标签里的引号/尖括号先转义，再进 <a>；URL 里的引号同样不会变成属性边界。
+  const label = LH_EXPORT.inlineHtml('<img src=x onerror=alert(1)>');
+  assert.ok(!/<img/i.test(label));
+
+  const urlAttack = LH_EXPORT.inlineHtml('[x](https://a.example/"><script>alert(1)</script>)');
+  assert.ok(!/<script/i.test(urlAttack), 'URL 里的尖括号不得逃逸');
+  assert.ok(!/"><script>/.test(urlAttack));
+
+  const codeAttack = LH_EXPORT.inlineHtml('`</code><img src=x onerror=alert(1)>`');
+  assert.ok(!/<img/i.test(codeAttack), 'code 片段必须被转义');
+  assert.match(codeAttack, /<code>&lt;\/code&gt;/);
+});

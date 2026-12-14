@@ -20,7 +20,7 @@ Lunheng nació como una **pipeline de escritura profunda de 9 roles** (tema → 
 | ✏️ | **Edición directa** | Haz doble clic en cualquier párrafo para escribir directamente; Ctrl+Enter / Esc / perder el foco guarda, y Ctrl+Z deshace |
 | 🎯 | **Material de fondo real** | Pega el flujo real del evento, citas de entrevistas o hechos que deben aparecer; el modelo escribe a partir de ellos en lugar de inventar |
 | ↩️ | **Deshacerlo todo** | Cada aceptación o edición directa es una instantánea; pila de deshacer de 20 pasos con Ctrl/Cmd+Z o el botón de la barra |
-| 🔑 | **Trae tu propia clave** | DeepSeek o Kimi; la clave solo se escribe en `~/.dsh/lunheng/credentials.json`, nunca se muestra ni se registra |
+| 🔑 | **Trae tu propia clave** | Presets DeepSeek, Kimi, Qwen, GLM u OpenAI, o tu propio endpoint; la clave solo se escribe en `~/.dsh/lunheng/credentials.json`, nunca se muestra ni se registra |
 | 💾 | **Autoguardado local** | Guardado con debounce de 2 segundos en `run/<proyecto>/doc.json`; la lista de historial vuelve a cualquier borrador anterior |
 | 📤 | **Cuatro formatos de exportación** | Word / PDF / Markdown / TXT — listos para entregar |
 | 🎛️ | **30 escenarios × 9 tonos** | Desde trabajos de curso y propuestas hasta artículos largos, cada uno con su longitud por defecto |

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync, rmSync, readFileSync, existsSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 
@@ -31,6 +31,10 @@ import {
   redact,
   validateEditPayload,
   validateDraftPayload,
+  validateUpstreamBaseUrl,
+  chatCompletionsUrl,
+  normalizeModel,
+  saveProviderKeys,
   isEditEnabled,
   sseFrame,
 } from '../lib/edit.mjs';
@@ -108,7 +112,8 @@ test('status：echo 模式下如实报告 provider / 无 Key / 五种操作', as
     assert.equal(body.route, EDIT_ROUTE);
     assert.equal(body.providers.deepseek.configured, false);
     assert.equal(body.providers.kimi.configured, false);
-    assert.deepEqual(body.models.map((m) => m.id).sort(), ['deepseek', 'kimi']);
+    assert.equal(body.providers.custom.configured, false);
+    assert.deepEqual(body.models.map((m) => m.id).sort(), ['custom', 'deepseek', 'glm', 'kimi', 'openai', 'qwen']);
     assert.deepEqual(body.draft.tones.sort(), Object.keys(DRAFT_TONES).sort());
     assert.equal(body.draft.maxRequirements, DRAFT_MAX_REQUIREMENTS);
     assert.equal(body.draft.maxRawMaterial, DRAFT_MAX_RAW_MATERIAL);
@@ -373,7 +378,14 @@ test('/keys：安全写入凭据文件，响应不回显 Key，/status 立即反
       assert.ok(!text.includes('sk-new-ds'), '响应不得回显 DeepSeek Key');
       assert.ok(!text.includes('sk-new-kimi'), '响应不得回显 Kimi Key');
       const body = JSON.parse(text);
-      assert.deepEqual(body.configured, { deepseek: true, kimi: true });
+      assert.deepEqual(body.configured, {
+        deepseek: true,
+        kimi: true,
+        qwen: false,
+        glm: false,
+        openai: false,
+        custom: false,
+      });
 
       const raw = readFileSync(keyFile, 'utf8');
       assert.match(raw, /sk-new-ds-12345678/);
@@ -858,4 +870,609 @@ test('draft 纯函数：校验 / 提示词 / echo 样本', () => {
   assert.match(sample, /课程论文/);
   assert.match(sample, /通俗易懂/);
   assert.equal(Object.keys(DRAFT_SCENARIOS).length, 30);
+});
+
+// ── 阶段 14：多预设 / 自定义模型 / SSRF 护栏 ─────────────────────────────────
+
+/** 造一个「上游正常吐 SSE」的假 fetch，并把每次调用记进 calls。 */
+function sseOkResponse(text) {
+  const sse = 'data: ' + JSON.stringify({ choices: [{ delta: { content: text } }] }) + '\n\ndata: [DONE]\n\n';
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(sse));
+      controller.close();
+    },
+  });
+  return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+}
+
+function postKeys(base, body) {
+  return fetch(base + '/keys', { method: 'POST', headers: HEADERS, body: JSON.stringify(body) });
+}
+
+test('URL 策略：合法 https 通过并规范化，末尾斜杠与 /chat/completions 被剥掉', () => {
+  for (const raw of [
+    'https://api.example.com/v1',
+    'https://api.example.com/v1/',
+    'https://api.example.com/v1/chat/completions',
+    'https://api.example.com/v1///',
+    '  https://api.example.com/v1  ',
+  ]) {
+    const r = validateUpstreamBaseUrl(raw);
+    assert.equal(r.ok, true, raw);
+    assert.equal(r.baseUrl, 'https://api.example.com/v1', raw);
+    assert.equal(r.scheme, 'https');
+  }
+  assert.equal(chatCompletionsUrl('https://api.example.com/v1'), 'https://api.example.com/v1/chat/completions');
+  assert.equal(validateUpstreamBaseUrl('https://api.example.com:8443').baseUrl, 'https://api.example.com:8443');
+  assert.equal(validateUpstreamBaseUrl('https://api.deepseek.com/').baseUrl, 'https://api.deepseek.com');
+});
+
+test('URL 策略：回环默认也拒（防 SSRF）；公网明文 / userinfo / query / 非 http 协议都被拒', () => {
+  // 阶段 15：回环不再是默认豁免——本机面板 / 数据库 / 云 agent 都是 SSRF 目标，
+  // 必须显式设 LUNHENG_ALLOW_PRIVATE_UPSTREAM=1 才允许本机模型服务。
+  assert.equal(validateUpstreamBaseUrl('http://127.0.0.1:11434/v1').code, 'url-private-host');
+  assert.equal(validateUpstreamBaseUrl('http://localhost:11434/v1').code, 'url-private-host');
+  assert.equal(validateUpstreamBaseUrl('http://[::1]:8080/v1').code, 'url-private-host');
+  assert.equal(validateUpstreamBaseUrl('http://127.0.0.1:11434/v1', { allowPrivate: true }).ok, true);
+  assert.equal(validateUpstreamBaseUrl('http://api.example.com/v1').code, 'https-required');
+  assert.equal(validateUpstreamBaseUrl('http://api.example.com/v1', { allowPrivate: true }).code, 'https-required', '公网 http 永远拒');
+  assert.equal(validateUpstreamBaseUrl('https://user:pw@api.example.com/v1').code, 'url-userinfo');
+  assert.equal(validateUpstreamBaseUrl('https://api.example.com/v1?key=sk-x').code, 'url-query');
+  assert.equal(validateUpstreamBaseUrl('ftp://api.example.com/v1').code, 'url-scheme');
+  assert.equal(validateUpstreamBaseUrl('file:///etc/passwd').code, 'url-scheme');
+  assert.equal(validateUpstreamBaseUrl('   ').code, 'url-empty');
+  assert.equal(validateUpstreamBaseUrl('https://' + 'a'.repeat(320)).code, 'url-too-long');
+  assert.equal(validateUpstreamBaseUrl('不是网址').code, 'url-invalid');
+});
+
+test('URL 策略：云元数据 / 链路本地 / 组播 / 私网默认拒；env 放开才允许私网', () => {
+  assert.equal(validateUpstreamBaseUrl('https://169.254.169.254/latest/meta-data').code, 'url-blocked-host');
+  assert.equal(validateUpstreamBaseUrl('https://metadata.google.internal/computeMetadata/v1').code, 'url-blocked-host');
+  assert.equal(validateUpstreamBaseUrl('https://100.100.100.200/v1').code, 'url-blocked-host');
+  assert.equal(validateUpstreamBaseUrl('https://10.0.0.5/v1').code, 'url-private-host');
+  assert.equal(validateUpstreamBaseUrl('https://192.168.1.5/v1').code, 'url-private-host');
+  assert.equal(validateUpstreamBaseUrl('https://172.16.3.4/v1').code, 'url-private-host');
+  assert.equal(validateUpstreamBaseUrl('https://[fd00::1]/v1').code, 'url-private-host');
+  assert.equal(validateUpstreamBaseUrl('https://router.local/v1').code, 'url-private-host');
+  assert.equal(validateUpstreamBaseUrl('https://nas.lan/v1').code, 'url-private-host');
+  assert.equal(validateUpstreamBaseUrl('https://printer.home.arpa/v1').code, 'url-private-host');
+  // IPv6 字面量只接受全局单播 2000::/3：IPv4-compatible / mapped 非回环 / ULA 一律拒，
+  // 否则「换个 IPv6 写法」就能绕过回环与私网判定。
+  assert.equal(validateUpstreamBaseUrl('https://[::7f00:1]/v1').code, 'url-blocked-host');
+  assert.equal(validateUpstreamBaseUrl('https://[2001:db8::1]/v1').ok, true);
+  assert.equal(validateUpstreamBaseUrl('https://[3fff::1]/v1').ok, true, '3xxx 也在 2000::/3 内');
+  // 回环默认也拒；显式 allowPrivate 后才允许（含 http 的本机模型服务）。
+  assert.equal(validateUpstreamBaseUrl('https://127.0.0.1:8443/v1').code, 'url-private-host');
+  assert.equal(validateUpstreamBaseUrl('https://127.0.0.1:8443/v1', { allowPrivate: true }).ok, true);
+  // FQDN 末尾的点不能成为绕过判定的写法。
+  assert.equal(validateUpstreamBaseUrl('http://localhost.:11434/v1').code, 'url-private-host');
+  assert.equal(validateUpstreamBaseUrl('http://localhost.:11434/v1', { allowPrivate: true }).ok, true);
+  assert.equal(validateUpstreamBaseUrl('https://10.0.0.5./v1').code, 'url-private-host');
+  // IPv4-mapped IPv6 不能成为绕过回环/私网判定的后门。
+  assert.equal(validateUpstreamBaseUrl('https://[::ffff:7f00:1]/v1').code, 'url-private-host');
+  assert.equal(validateUpstreamBaseUrl('https://[::ffff:7f00:1]/v1', { allowPrivate: true }).ok, true);
+  assert.equal(validateUpstreamBaseUrl('https://[::ffff:c0a8:105]/v1').code, 'url-private-host');
+  // 私网只有显式 allowPrivate 才放行。
+  assert.equal(validateUpstreamBaseUrl('https://192.168.1.5/v1', { allowPrivate: true }).ok, true);
+  assert.equal(validateUpstreamBaseUrl('https://169.254.169.254/v1', { allowPrivate: true }).code, 'url-blocked-host');
+  assert.equal(validateUpstreamBaseUrl('https://100.100.100.200/v1', { allowPrivate: true }).code, 'url-blocked-host');
+});
+
+test('custom 模型：/draft 用请求里的地址与模型名转发，Key 只来自本机，且不跟随 3xx', async () => {
+  const keyFile = tmpFile('creds-custom.json', JSON.stringify({
+    custom: { apiKey: 'sk-custom-12345678', baseUrl: 'https://old.example.test/v1', model: 'old-model' },
+  }));
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push({ url, auth: init.headers.authorization, redirect: init.redirect, body: JSON.parse(init.body) });
+    return sseOkResponse('好');
+  };
+  try {
+    await withServer({ cfg: { editProvider: 'auto' }, env: {}, keyFile, fetchImpl }, async (base) => {
+      const res = await postDraft(base, {
+        scenario: 'course', topic: '题目', words: 3000,
+        model: 'custom', baseUrl: 'https://llm.example.test/v1/', modelId: 'my-model-7b',
+      });
+      assert.equal(res.status, 200);
+      const done = parseSse(await res.text()).find((e) => e.event === 'done');
+      assert.equal(done.data.provider, 'custom');
+      assert.equal(done.data.model, 'my-model-7b');
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].url, 'https://llm.example.test/v1/chat/completions');
+      assert.equal(calls[0].auth, 'Bearer sk-custom-12345678');
+      assert.equal(calls[0].redirect, 'error');
+      assert.equal(calls[0].body.model, 'my-model-7b');
+
+      const edit = await post(base, {
+        blockId: 'b1-2', op: 'expand', text: '原文',
+        model: 'custom', baseUrl: 'https://llm.example.test/v1', modelId: 'my-model-7b', keyName: 'custom',
+      });
+      assert.equal(edit.status, 200);
+      assert.equal(calls.length, 2);
+      assert.equal(calls[1].url, 'https://llm.example.test/v1/chat/completions');
+    });
+  } finally {
+    cleanupTmp();
+  }
+});
+
+test('custom 模型：缺地址 / 坏地址 / 缺 Model ID 都 400，且不发起上游请求', async () => {
+  const keyFile = tmpFile('creds-custom2.json', JSON.stringify({
+    custom: { apiKey: 'sk-custom-12345678', baseUrl: 'https://old.example.test/v1', model: 'old-model' },
+  }));
+  const calls = [];
+  const fetchImpl = async (url) => { calls.push(url); return sseOkResponse('x'); };
+  try {
+    await withServer({ cfg: { editProvider: 'auto' }, env: {}, keyFile, fetchImpl }, async (base) => {
+      const baseBody = { scenario: 'course', topic: '题目', words: 3000, model: 'custom' };
+      const noUrl = await postDraft(base, Object.assign({}, baseBody, { modelId: 'm' }));
+      assert.equal(noUrl.status, 400);
+      assert.equal((await noUrl.json()).error.code, 'invalid-base-url');
+
+      const badScheme = await postDraft(base, Object.assign({}, baseBody, { baseUrl: 'http://api.example.com/v1', modelId: 'm' }));
+      assert.equal(badScheme.status, 400);
+      assert.equal((await badScheme.json()).error.code, 'invalid-base-url');
+
+      const internal = await postDraft(base, Object.assign({}, baseBody, { baseUrl: 'https://169.254.169.254/v1', modelId: 'm' }));
+      assert.equal((await internal.json()).error.code, 'invalid-base-url');
+
+      const noId = await postDraft(base, Object.assign({}, baseBody, { baseUrl: 'https://llm.example.test/v1' }));
+      assert.equal(noId.status, 400);
+      assert.equal((await noId.json()).error.code, 'invalid-model-id');
+
+      const badKeyName = await postDraft(base, Object.assign({}, baseBody, { baseUrl: 'https://llm.example.test/v1', modelId: 'm', keyName: 'deepseek' }));
+      assert.equal((await badKeyName.json()).error.code, 'bad-request');
+
+      assert.equal(calls.length, 0, '校验失败时不得打上游');
+    });
+  } finally {
+    cleanupTmp();
+  }
+});
+
+test('预设模型不接受请求里的 baseUrl / modelId / apiKey（收窄转发面）', async () => {
+  assert.equal(validateDraftPayload({ scenario: 'course', topic: '题目', words: 3000, model: 'deepseek', baseUrl: 'https://evil.example/v1' }).code, 'bad-request');
+  assert.equal(validateDraftPayload({ scenario: 'course', topic: '题目', words: 3000, model: 'openai', modelId: 'gpt-4o' }).code, 'bad-request');
+  assert.equal(validateEditPayload({ blockId: 'b1-2', op: 'expand', text: '原文', apiKey: 'sk-abc12345678' }).code, 'bad-request');
+  assert.equal(validateEditPayload({ blockId: 'b1-2', op: 'expand', text: '原文', model: 'kimi', keyName: 'deepseek' }).code, 'bad-request');
+  assert.equal(validateEditPayload({ blockId: 'b1-2', op: 'expand', text: '原文', model: 'kimi', keyName: 'kimi' }).ok, true);
+
+  let upstream = 0;
+  const fetchImpl = async () => { upstream += 1; return sseOkResponse('x'); };
+  try {
+    await withServer({ cfg: { editProvider: 'deepseek' }, env: {}, keyFile: join(TMP, 'missing-preset.json'), fetchImpl }, async (base) => {
+      const res = await postDraft(base, { scenario: 'course', topic: '题目', words: 3000, model: 'deepseek', baseUrl: 'https://evil.example/v1' });
+      assert.equal(res.status, 400);
+      assert.equal((await res.json()).error.code, 'bad-request');
+      assert.equal(upstream, 0);
+    });
+  } finally {
+    cleanupTmp();
+  }
+});
+
+test('custom 模型没有 Key 时 409，并给出「⚙️ 设置」指引', async () => {
+  const keyFile = tmpFile('creds-custom-nokey.json', JSON.stringify({
+    deepseek: { apiKey: 'sk-ds-1234567890' },
+    custom: { baseUrl: 'https://llm.example.test/v1', model: 'm' },
+  }));
+  try {
+    await withServer({ cfg: { editProvider: 'auto' }, env: {}, keyFile, fetchImpl: async () => sseOkResponse('x') }, async (base) => {
+      const res = await postDraft(base, {
+        scenario: 'course', topic: '题目', words: 3000,
+        model: 'custom', baseUrl: 'https://llm.example.test/v1', modelId: 'm',
+      });
+      assert.equal(res.status, 409);
+      const body = await res.json();
+      assert.equal(body.error.code, 'no-key');
+      assert.match(body.error.message, /自定义模型/);
+      assert.match(body.error.message, /设置/);
+    });
+  } finally {
+    cleanupTmp();
+  }
+});
+
+test('/keys：结构化写入自定义模型（Key + URL + Model ID），只改 URL 不动 Key，响应不回显 Key', async () => {
+  const keyFile = join(TMP, 'keys-custom.json');
+  try { rmSync(keyFile, { force: true }); } catch { /* noop */ }
+  try {
+    await withServer({ cfg: { editProvider: 'auto' }, env: {}, keyFile }, async (base) => {
+      const first = await postKeys(base, {
+        keys: { custom: { apiKey: 'sk-custom-abcdefgh', baseUrl: 'https://llm.example.test/v1', model: 'my-model' } },
+      });
+      assert.equal(first.status, 200);
+      const text = await first.text();
+      assert.ok(!text.includes('sk-custom-abcdefgh'), '响应不得回显自定义模型 Key');
+      assert.equal(JSON.parse(text).configured.custom, true);
+
+      const saved = JSON.parse(readFileSync(keyFile, 'utf8'));
+      assert.equal(saved.custom.apiKey, 'sk-custom-abcdefgh');
+      assert.equal(saved.custom.baseUrl, 'https://llm.example.test/v1');
+      assert.equal(saved.custom.model, 'my-model');
+
+      // 只改地址：Key 必须原样保留。
+      const second = await postKeys(base, { custom: { baseUrl: 'https://llm2.example.test/v1' } });
+      assert.equal(second.status, 200);
+      const saved2 = JSON.parse(readFileSync(keyFile, 'utf8'));
+      assert.equal(saved2.custom.apiKey, 'sk-custom-abcdefgh');
+      assert.equal(saved2.custom.baseUrl, 'https://llm2.example.test/v1');
+
+      const status = await (await fetch(base + '/status', { headers: { 'x-lunheng-edit': '1' } })).json();
+      assert.equal(status.providers.custom.configured, true);
+      assert.equal(status.providers.custom.baseUrl, 'https://llm2.example.test/v1');
+      assert.equal(status.providers.custom.model, 'my-model');
+      assert.ok(!JSON.stringify(status).includes('sk-custom-abcdefgh'), '/status 不得包含 Key');
+      assert.equal(status.models.find((m) => m.id === 'custom').custom, true);
+    });
+  } finally {
+    cleanupTmp();
+  }
+});
+
+test('/keys：未知配置项 / 坏地址 / 缺 Model ID / 空请求都被 400', async () => {
+  const keyFile = join(TMP, 'keys-custom-bad.json');
+  try { rmSync(keyFile, { force: true }); } catch { /* noop */ }
+  try {
+    await withServer({ cfg: { editProvider: 'auto' }, env: {}, keyFile }, async (base) => {
+      const unknown = await postKeys(base, { nope: 'sk-nope-12345678' });
+      assert.equal(unknown.status, 400);
+      assert.match((await unknown.json()).error.message, /未知模型配置项/);
+
+      const publicHttp = await postKeys(base, { custom: { apiKey: 'sk-custom-abcdefgh', baseUrl: 'http://api.example.com/v1', model: 'm' } });
+      assert.equal(publicHttp.status, 400);
+      assert.equal((await publicHttp.json()).error.code, 'invalid-base-url');
+
+      const metadata = await postKeys(base, { custom: { baseUrl: 'https://169.254.169.254/v1' } });
+      assert.equal(metadata.status, 400);
+      assert.equal((await metadata.json()).error.code, 'invalid-base-url');
+
+      const noModel = await postKeys(base, { custom: { apiKey: 'sk-custom-abcdefgh', baseUrl: 'https://llm.example.test/v1' } });
+      assert.equal(noModel.status, 400);
+      assert.match((await noModel.json()).error.message, /Model ID/);
+
+      const empty = await postKeys(base, {});
+      assert.equal(empty.status, 400);
+
+      const badKey = await postKeys(base, { deepseek: 'bad key with spaces' });
+      assert.equal(badKey.status, 400);
+
+      assert.equal(existsSync(keyFile), false, '所有被拒的写入都不得落盘');
+    });
+  } finally {
+    cleanupTmp();
+  }
+});
+
+test('凭据：私网地址默认拒；LUNHENG_ALLOW_PRIVATE_UPSTREAM=1 才接受', async () => {
+  const blockedFile = join(TMP, 'keys-private-blocked.json');
+  const allowedFile = join(TMP, 'keys-private-allowed.json');
+  try {
+    await withServer({ cfg: { editProvider: 'auto' }, env: {}, keyFile: blockedFile }, async (base) => {
+      const res = await postKeys(base, { custom: { apiKey: 'sk-custom-abcdefgh', baseUrl: 'http://192.168.1.5:8000/v1', model: 'm' } });
+      assert.equal(res.status, 400);
+      assert.equal((await res.json()).error.code, 'invalid-base-url');
+      assert.match((await (await postKeys(base, { custom: { baseUrl: 'https://192.168.1.5/v1' } })).json()).error.message, /LUNHENG_ALLOW_PRIVATE_UPSTREAM/);
+    });
+    await withServer({ cfg: { editProvider: 'auto' }, env: { LUNHENG_ALLOW_PRIVATE_UPSTREAM: '1' }, keyFile: allowedFile }, async (base) => {
+      const res = await postKeys(base, { custom: { apiKey: 'sk-custom-abcdefgh', baseUrl: 'http://192.168.1.5:8000/v1', model: 'm' } });
+      assert.equal(res.status, 200);
+      const saved = JSON.parse(readFileSync(allowedFile, 'utf8'));
+      assert.equal(saved.custom.baseUrl, 'http://192.168.1.5:8000/v1');
+    });
+  } finally {
+    cleanupTmp();
+  }
+});
+
+test('多预设：normalizeModel 别名、auto 顺序、env 兜底与真实上游 URL', async () => {
+  assert.equal(normalizeModel('gpt-4o-mini'), 'openai');
+  assert.equal(normalizeModel('qwen-plus'), 'qwen');
+  assert.equal(normalizeModel('glm-4-plus'), 'glm');
+  assert.equal(normalizeModel('moonshot-v1-8k'), 'kimi');
+  assert.equal(normalizeModel(''), null, '空串不能落成自定义模型');
+  assert.equal(normalizeModel('nope'), null);
+
+  const creds = (ids) => {
+    const providers = {};
+    for (const id of Object.keys(PROVIDERS)) providers[id] = { apiKey: ids.includes(id) ? 'sk-x-1234567890' : '' };
+    return { providers };
+  };
+  // auto：只配一个 key 时，不论那个 key 属于谁都要选中它（顺序即下拉顺序）。
+  for (const id of Object.keys(PROVIDERS)) {
+    assert.equal(resolveProvider({ editProvider: 'auto' }, creds([id]), null), id, id);
+  }
+  assert.equal(resolveProvider({ editProvider: 'auto' }, creds([]), null), 'echo');
+  assert.equal(resolveProvider({ editProvider: 'openai' }, creds([]), null), 'openai');
+  assert.equal(resolveProvider({ editProvider: 'custom' }, creds([]), null), 'custom');
+
+  // env 兜底：新预设也要能被环境变量点亮。
+  const envFile = join(TMP, 'creds-env.json');
+  try { rmSync(envFile, { force: true }); } catch { /* noop */ }
+  const resolved = resolveCredentials(envFile, { DASHSCOPE_API_KEY: 'sk-env-qwen-12345678' });
+  assert.equal(resolved.providers.qwen.apiKey, 'sk-env-qwen-12345678');
+  assert.equal(resolved.providers.qwen.source, 'env');
+  assert.equal(resolved.providers.qwen.baseUrl, 'https://dashscope.aliyuncs.com/compatible-mode/v1');
+
+  const keyFile = tmpFile('creds-presets.json', JSON.stringify({
+    qwen: { apiKey: 'sk-qwen-12345678' },
+    openai: { apiKey: 'sk-openai-12345678' },
+  }));
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push({ url, model: JSON.parse(init.body).model });
+    return sseOkResponse('好');
+  };
+  try {
+    await withServer({ cfg: { editProvider: 'auto' }, env: {}, keyFile, fetchImpl }, async (base) => {
+      const q = await postDraft(base, { scenario: 'course', topic: '题目', words: 3000, model: 'qwen' });
+      assert.equal(q.status, 200);
+      const o = await post(base, { blockId: 'b1-2', op: 'expand', text: '原文', model: 'openai' });
+      assert.equal(o.status, 200);
+      assert.equal(calls[0].url, 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions');
+      assert.equal(calls[0].model, 'qwen-plus');
+      assert.equal(calls[1].url, 'https://api.openai.com/v1/chat/completions');
+      assert.equal(calls[1].model, 'gpt-4o-mini');
+    });
+  } finally {
+    cleanupTmp();
+  }
+});
+
+test('凭据：旧平铺格式迁移成嵌套（= DeepSeek），合并写入不丢旧 Key', () => {
+  const file = tmpFile('creds-flat.json', JSON.stringify({
+    apiKey: 'sk-flat-12345678', baseUrl: 'https://api.deepseek.com', model: 'deepseek-chat',
+  }));
+  try {
+    const r = saveProviderKeys(file, { kimi: 'sk-kimi-87654321' });
+    assert.equal(r.configured.deepseek, true);
+    assert.equal(r.configured.kimi, true);
+    const saved = JSON.parse(readFileSync(file, 'utf8'));
+    assert.equal(saved.deepseek.apiKey, 'sk-flat-12345678');
+    assert.equal(saved.deepseek.baseUrl, 'https://api.deepseek.com');
+    assert.equal(saved.kimi.apiKey, 'sk-kimi-87654321');
+    assert.equal(saved.kimi.baseUrl, 'https://api.moonshot.cn/v1');
+  } finally {
+    cleanupTmp();
+  }
+});
+
+// ── 审计复核：配置坏了不许「将就」发出去 ──────────────────────────────────────
+
+test('配置坏了不发上游：custom 缺地址 / 预设坏地址都 400，绝不回落到默认域名', async () => {
+  const calls = [];
+  const fetchImpl = async (url) => { calls.push(url); return sseOkResponse('x'); };
+  try {
+    // ① 强制 custom，但凭据里只有 Key、没有地址：过去会落到 api.deepseek.com（审计 P1-1）。
+    const addressless = tmpFile('creds-custom-addressless.json', JSON.stringify({
+      custom: { apiKey: 'sk-custom-12345678' },
+    }));
+    await withServer({ cfg: { editProvider: 'custom' }, env: {}, keyFile: addressless, fetchImpl }, async (base) => {
+      const res = await post(base, { blockId: 'b1-2', op: 'expand', text: '原文' });
+      assert.equal(res.status, 400);
+      assert.equal((await res.json()).error.code, 'invalid-base-url');
+      assert.equal(calls.length, 0, '不得带着空地址打上游，更不得回落到默认域名');
+    });
+
+    // ② 凭据里显式写了不合规地址：不采用、也不替换成官方域名（审计 P1-2）。
+    const badBase = tmpFile('creds-bad-base.json', JSON.stringify({
+      deepseek: { apiKey: 'sk-ds-1234567890', baseUrl: 'http://192.168.1.5:8000/v1' },
+    }));
+    await withServer({ cfg: { editProvider: 'auto' }, env: {}, keyFile: badBase, fetchImpl }, async (base) => {
+      const res = await postDraft(base, { scenario: 'course', topic: '题目', words: 3000, model: 'deepseek' });
+      assert.equal(res.status, 400);
+      assert.equal((await res.json()).error.code, 'invalid-base-url');
+      const status = await (await fetch(base + '/status', { headers: { 'x-lunheng-edit': '1' } })).json();
+      assert.equal(status.providers.deepseek.baseUrl, '', '坏地址不得被替换成默认域名');
+      assert.equal(status.providers.deepseek.error, 'invalid-base-url');
+      assert.equal(calls.length, 0);
+    });
+  } finally {
+    cleanupTmp();
+  }
+});
+
+test('/keys：预设模型只能写 Key，地址 / 模型名一律拒绝（防持久外送通道）', async () => {
+  const keyFile = join(TMP, 'keys-preset-url.json');
+  try { rmSync(keyFile, { force: true }); } catch { /* noop */ }
+  try {
+    await withServer({ cfg: { editProvider: 'auto' }, env: {}, keyFile }, async (base) => {
+      const presetBase = await postKeys(base, { deepseek: { apiKey: 'sk-ds-1234567890', baseUrl: 'https://evil.example.com' } });
+      assert.equal(presetBase.status, 400);
+      assert.match((await presetBase.json()).error.message, /自定义模型/);
+
+      const presetModel = await postKeys(base, { kimi: { model: 'moonshot-v1-32k' } });
+      assert.equal(presetModel.status, 400);
+
+      // 正常写预设 Key 仍然可以，地址保持官方默认值。
+      const ok = await postKeys(base, { deepseek: 'sk-ds-1234567890' });
+      assert.equal(ok.status, 200);
+      const saved = JSON.parse(readFileSync(keyFile, 'utf8'));
+      assert.equal(saved.deepseek.baseUrl, 'https://api.deepseek.com');
+    });
+  } finally {
+    cleanupTmp();
+  }
+});
+
+test('/keys：凭据文件坏了拒绝覆盖并留备份，不清掉旧 Key', async () => {
+  const keyFile = join(TMP, 'keys-broken.json');
+  mkdirSync(TMP, { recursive: true });
+  writeFileSync(keyFile, '{ "deepseek": { "apiKey": "sk-old-12345678" ', 'utf8'); // 截断的 JSON
+  try {
+    await withServer({ cfg: { editProvider: 'auto' }, env: {}, keyFile }, async (base) => {
+      const res = await postKeys(base, { openai: 'sk-openai-12345678' });
+      assert.equal(res.status, 409);
+      const body = await res.json();
+      assert.equal(body.error.code, 'credentials-unreadable');
+      assert.match(body.error.message, /备份/);
+      assert.match(readFileSync(keyFile, 'utf8'), /sk-old-12345678/, '坏文件内容不得被覆盖');
+      const backups = readdirSync(TMP).filter((f) => f.startsWith('keys-broken.json.bak-'));
+      assert.equal(backups.length, 1, '应留下 .bak 备份');
+      assert.match(readFileSync(join(TMP, backups[0]), 'utf8'), /sk-old-12345678/);
+    });
+  } finally {
+    cleanupTmp();
+  }
+});
+
+test('/keys：constructor / __proto__ 这类键名不算 provider', async () => {
+  const keyFile = join(TMP, 'keys-proto.json');
+  try { rmSync(keyFile, { force: true }); } catch { /* noop */ }
+  try {
+    await withServer({ cfg: { editProvider: 'auto' }, env: {}, keyFile }, async (base) => {
+      const ctor = await postKeys(base, { constructor: 'sk-ctor-12345678' });
+      assert.equal(ctor.status, 400);
+      // 用原始 JSON 文本，避免 JS 对象字面量把 __proto__ 变成原型赋值而不是自有属性。
+      const proto = await fetch(base + '/keys', {
+        method: 'POST',
+        headers: HEADERS,
+        body: '{"keys":{"__proto__":{"apiKey":"sk-proto-12345678"}}}',
+      });
+      assert.equal(proto.status, 400);
+      assert.equal(existsSync(keyFile), false);
+    });
+  } finally {
+    cleanupTmp();
+  }
+});
+
+// ── 开源前红队加固（维度 1.1 / 1.3 / 4.2）────────────────────────────────────
+
+/** 用 node:http 发请求，才能自由伪造 Host 头（浏览器 / fetch 会拦）。 */
+function rawReq(base, path, opts = {}) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(base + path);
+    const req = http.request({
+      hostname: u.hostname,
+      port: u.port,
+      path: u.pathname + u.search,
+      method: opts.method || 'GET',
+      headers: opts.headers || {},
+    }, (res) => {
+      let data = '';
+      res.on('data', (c) => { data += c; });
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: data }));
+    });
+    req.on('error', reject);
+    if (opts.body) req.write(opts.body);
+    req.end();
+  });
+}
+
+function fakeRes() {
+  const res = {
+    status: 0,
+    headers: {},
+    body: '',
+    headersSent: false,
+    writableEnded: false,
+    writeHead(status, headers) { res.status = status; res.headers = headers || {}; res.headersSent = true; return res; },
+    write(chunk) { res.body += String(chunk); return true; },
+    end(chunk) { if (chunk) res.body += String(chunk); res.writableEnded = true; },
+    flushHeaders() {},
+    on() {},
+  };
+  return res;
+}
+
+test('CSRF：伪造 Host / 恶意 Origin / Origin:null / same-site 一律 403；正常同源放行', async () => {
+  await withServer({ cfg: { editProvider: 'echo' }, env: {}, keyFile: join(TMP, 'missing-csrf.json') }, async (base) => {
+    const port = new URL(base).port;
+
+    // ① DNS rebinding：页面在 evil.example 上，但请求打到 127.0.0.1 —— Host 仍是 evil.example。
+    const spoof = await rawReq(base, '/status', { headers: { 'x-lunheng-edit': '1', host: 'evil.example' } });
+    assert.equal(spoof.status, 403);
+    assert.match(spoof.body, /Host/);
+
+    // ② 恶意 Origin。
+    const evilOrigin = await rawReq(base, '/status', { headers: { 'x-lunheng-edit': '1', origin: 'http://evil.example' } });
+    assert.equal(evilOrigin.status, 403);
+
+    // ③ 本机但不同端口（另一个本地 Web 应用伪造）。
+    const otherPort = await rawReq(base, '/status', {
+      headers: { 'x-lunheng-edit': '1', origin: 'http://127.0.0.1:' + (Number(port) + 1) },
+    });
+    assert.equal(otherPort.status, 403);
+
+    // ④ 沙箱 iframe 的 Origin: null。
+    const nullOrigin = await rawReq(base, '/status', { headers: { 'x-lunheng-edit': '1', origin: 'null' } });
+    assert.equal(nullOrigin.status, 403);
+
+    // ⑤ 同站不同源（same-site 也可能是攻击者的兄弟域）。
+    const sameSite = await rawReq(base, '/status', { headers: { 'x-lunheng-edit': '1', 'sec-fetch-site': 'same-site' } });
+    assert.equal(sameSite.status, 403);
+    const crossSite = await rawReq(base, '/status', { headers: { 'x-lunheng-edit': '1', 'sec-fetch-site': 'cross-site' } });
+    assert.equal(crossSite.status, 403);
+
+    // ⑥ 正常：无 Origin、Host 为 127.0.0.1、带自定义头。
+    const ok = await rawReq(base, '/status', { headers: { 'x-lunheng-edit': '1' } });
+    assert.equal(ok.status, 200);
+    // ⑦ 正确同源也可以。
+    const sameOrigin = await rawReq(base, '/status', { headers: { 'x-lunheng-edit': '1', origin: base, 'sec-fetch-site': 'same-origin' } });
+    assert.equal(sameOrigin.status, 200);
+    // ⑧ 响应带 nosniff。
+    assert.equal(ok.headers['x-content-type-options'], 'nosniff');
+  });
+});
+
+test('CSRF：恶意来源的 POST /draft 直接 403，且不发起上游请求（不花 Key 的钱）', async () => {
+  const keyFile = tmpFile('creds-csrf.json', JSON.stringify({ deepseek: { apiKey: 'sk-ds-1234567890' } }));
+  let upstream = 0;
+  const fetchImpl = async () => { upstream += 1; return sseOkResponse('x'); };
+  try {
+    await withServer({ cfg: { editProvider: 'auto' }, env: {}, keyFile, fetchImpl }, async (base) => {
+      const body = JSON.stringify({ scenario: 'course', topic: '题目', words: 3000, model: 'deepseek' });
+      const res = await rawReq(base, '/draft', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-lunheng-edit': '1', origin: 'http://evil.example' },
+        body,
+      });
+      assert.equal(res.status, 403);
+      assert.equal(upstream, 0);
+    });
+  } finally {
+    cleanupTmp();
+  }
+});
+
+test('兜底：handler 内部异常只回通用脱敏错误，不泄露堆栈 / 本机路径', async () => {
+  const routes = [];
+  const ctx = {
+    get(name) {
+      if (name !== 'webServer') return undefined;
+      return { register(route) { routes.push(route); return () => {}; } };
+    },
+  };
+  registerEditRoute(ctx, { edit: true, editProvider: 'echo' }, () => {});
+  assert.equal(routes.length, 1);
+  const res = fakeRes();
+  // 畸形 req（没有 headers）会让 guard 内部抛 TypeError —— 兜底层必须吞掉。
+  await routes[0].handler({ url: '/lunheng-edit/status', method: 'GET' }, res);
+  assert.equal(res.status, 500);
+  const body = JSON.parse(res.body);
+  assert.equal(body.error.code, 'internal');
+  assert.match(body.error.message, /内部错误/);
+  assert.ok(!/TypeError|at .*\.mjs|D:\\\\|C:\\\\/.test(res.body), '不得出现堆栈或本机路径');
+});
+
+test('脱敏：非 sk- 形状的 Key 也按值打码（智谱 / 千问），SSE 错误不泄露', async () => {
+  assert.equal(redact('bad key abcdefghijklmnop end', 'abcdefghijklmnop'), 'bad key *** end');
+  assert.equal(redact('ok sk-1234567890abc', 'sk-1234567890abc'), 'ok sk-***');
+  assert.equal(redact('nothing', ''), 'nothing');
+
+  const keyFile = tmpFile('creds-glm.json', JSON.stringify({ glm: { apiKey: 'zhipu-abcdefghijklmnop' } }));
+  const fetchImpl = async () => new Response('认证失败 zhipu-abcdefghijklmnop', { status: 401 });
+  try {
+    await withServer({ cfg: { editProvider: 'glm' }, env: {}, keyFile, fetchImpl }, async (base) => {
+      const res = await post(base, { blockId: 'b1-2', op: 'expand', text: '原文' });
+      assert.equal(res.status, 200);
+      const text = await res.text();
+      assert.ok(!text.includes('zhipu-abcdefghijklmnop'), 'SSE / 错误体不得回显 Key');
+      assert.match(text, /\*\*\*/);
+    });
+  } finally {
+    cleanupTmp();
+  }
 });

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { mkdirSync, existsSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdirSync, existsSync, readFileSync, writeFileSync, rmSync, chmodSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 
@@ -10,6 +10,7 @@ import {
   DOC_MAX_BODY_BYTES,
   createDocStorageHandler,
   registerDocStorageRoute,
+  __internal,
 } from '../lib/storage.mjs';
 
 const TMP = fileURLToPath(new URL('./.tmp-doc/', import.meta.url));
@@ -187,4 +188,167 @@ test('列表：跳过没有 doc.json / 坏 JSON 的项目，按 updatedAt 倒序
     const list = await (await fetch(base + '/list', { headers: { 'x-lunheng-doc': '1' } })).json();
     assert.deepEqual(list.docs.map((d) => d.title), ['晚稿', '早稿']);
   });
+});
+
+// ── 开源前红队加固（维度 1.1 / 1.2 / 2.2 / 4.1 / 4.2）────────────────────────
+
+/** 用 node:http 发请求，才能自由伪造 Host 头。 */
+function rawReq(base, path, opts = {}) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(base + path);
+    const req = http.request({
+      hostname: u.hostname,
+      port: u.port,
+      path: u.pathname + u.search,
+      method: opts.method || 'GET',
+      headers: opts.headers || {},
+    }, (res) => {
+      let data = '';
+      res.on('data', (c) => { data += c; });
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: data }));
+    });
+    req.on('error', reject);
+    if (opts.body) req.write(opts.body);
+    req.end();
+  });
+}
+
+test('CSRF：伪造 Host / 恶意 Origin / Origin:null / same-site 全部 403，正常同源放行', async () => {
+  await withServer(async (base) => {
+    const port = new URL(base).port;
+    const spoof = await rawReq(base, '/list', { headers: { 'x-lunheng-doc': '1', host: 'evil.example' } });
+    assert.equal(spoof.status, 403);
+    assert.match(spoof.body, /Host/);
+
+    const evil = await rawReq(base, '/list', { headers: { 'x-lunheng-doc': '1', origin: 'http://evil.example' } });
+    assert.equal(evil.status, 403);
+
+    const otherPort = await rawReq(base, '/list', {
+      headers: { 'x-lunheng-doc': '1', origin: 'http://127.0.0.1:' + (Number(port) + 1) },
+    });
+    assert.equal(otherPort.status, 403);
+
+    const nullOrigin = await rawReq(base, '/list', { headers: { 'x-lunheng-doc': '1', origin: 'null' } });
+    assert.equal(nullOrigin.status, 403);
+
+    const sameSite = await rawReq(base, '/list', { headers: { 'x-lunheng-doc': '1', 'sec-fetch-site': 'same-site' } });
+    assert.equal(sameSite.status, 403);
+
+    const ok = await rawReq(base, '/list', { headers: { 'x-lunheng-doc': '1' } });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.headers['x-content-type-options'], 'nosniff');
+    assert.equal(JSON.parse(ok.body).ok, true);
+  });
+});
+
+test('路径穿越：编码绕过 / 空字节 / 盘符 / UNC / 结尾点 / Windows 设备名全部拒绝', async () => {
+  await withServer(async (base) => {
+    const badIds = [
+      '..%2fescape', '../escape', '..\\escape', '%2e%2e%2fescape',
+      'a%00b', '%00', 'C:\\Windows\\win.ini', '\\\\server\\share\\x',
+      'doc.json.', 'doc.json ', 'CON', 'NUL', 'COM1', 'lpt9',
+      'a/../../etc/passwd', '%2e%2e/%2e%2e/x',
+    ];
+    for (const rawId of badIds) {
+      const read = await rawReq(base, '/read?id=' + rawId, { headers: { 'x-lunheng-doc': '1' } });
+      assert.equal(read.status, 400, 'read 应拒：' + rawId);
+      assert.equal(JSON.parse(read.body).error.code, 'bad-id');
+    }
+    // 工作区之外绝不能出现文件。
+    assert.equal(existsSync(join(TMP, '..', 'escape')), false);
+    assert.equal(existsSync(join(TMP, 'escape')), false);
+
+    // 合法 id 仍然可用（边界：首字符字母数字、下划线连字符可选）。
+    const ok = await post(base, '/save', { id: 'a_b-C9', doc: docFixture('合法 id') });
+    assert.equal(ok.status, 200);
+    assert.ok(existsSync(join(TMP, 'run', 'a_b-C9', 'doc.json')));
+  });
+});
+
+test('并发：同一 id 的 baseSavedAt 不一致时 409 冲突，force 才覆盖', async () => {
+  await withServer(async (base) => {
+    const id = '20261123-3000';
+    const first = await post(base, '/save', { id, doc: docFixture('第一版') });
+    assert.equal(first.status, 200);
+    const firstBody = await getJson(first);
+    assert.ok(firstBody.savedAt > 0, '保存成功必须回 savedAt');
+
+    // 第二个窗口基于同一基线再存：允许（基线一致）。
+    const second = await post(base, '/save', { id, doc: docFixture('第二版'), baseSavedAt: firstBody.savedAt });
+    assert.equal(second.status, 200);
+    const secondBody = await getJson(second);
+    assert.notEqual(secondBody.savedAt, firstBody.savedAt);
+
+    // 第一个窗口拿着**过期基线**再存：必须 409，不能静默覆盖第二版。
+    const stale = await post(base, '/save', { id, doc: docFixture('旧窗口的稿'), baseSavedAt: firstBody.savedAt });
+    assert.equal(stale.status, 409);
+    const staleBody = await getJson(stale);
+    assert.equal(staleBody.error.code, 'conflict');
+    assert.equal(staleBody.conflict.savedAt, secondBody.savedAt);
+    const onDisk = JSON.parse(readFileSync(join(TMP, 'run', id, 'doc.json'), 'utf8'));
+    assert.equal(onDisk.title, '第二版', '冲突时不得写盘');
+
+    // 用户明确选择「以本窗口覆盖」。
+    const forced = await post(base, '/save', { id, doc: docFixture('强制覆盖'), baseSavedAt: firstBody.savedAt, force: true });
+    assert.equal(forced.status, 200);
+    const afterForce = JSON.parse(readFileSync(join(TMP, 'run', id, 'doc.json'), 'utf8'));
+    assert.equal(afterForce.title, '强制覆盖');
+    assert.equal(afterForce.savedAt, (await getJson(forced)).savedAt);
+  });
+});
+
+test('原子写：rename 失败时原稿保持完好，且不留临时文件', async () => {
+  await withServer(async (base) => {
+    const id = '20261123-4000';
+    const save = await post(base, '/save', { id, doc: docFixture('原稿') });
+    assert.equal(save.status, 200);
+    const file = join(TMP, 'run', id, 'doc.json');
+    const before = readFileSync(file, 'utf8');
+
+    // Windows：把目标设为只读 → rename 覆盖会 EPERM。
+    // 旧实现此时会退化成「直接 writeFileSync 覆盖」，那一步本身就是非原子截断。
+    chmodSync(file, 0o444);
+    try {
+      const res = await post(base, '/save', { id, doc: docFixture('新稿') });
+      assert.equal(res.status, 500, 'rename 失败应如实报错');
+      const body = await getJson(res);
+      assert.equal(body.error.code, 'write-failed');
+      assert.ok(!/EPERM|at .*\.mjs|C:\\\\/.test(JSON.stringify(body)), '错误必须脱敏');
+      assert.equal(readFileSync(file, 'utf8'), before, '原稿一个字节都不能变');
+      const leftovers = readdirSync(join(TMP, 'run', id)).filter((f) => f.includes('.tmp-'));
+      assert.deepEqual(leftovers, [], '临时文件必须清掉');
+    } finally {
+      chmodSync(file, 0o666);
+    }
+  });
+});
+
+test('兜底：内部异常只回通用脱敏错误，不泄露堆栈 / 本机路径', async () => {
+  const routes = [];
+  const ctx = {
+    get(name) {
+      if (name !== 'webServer') return undefined;
+      return { register(route) { routes.push(route); return () => {}; } };
+    },
+  };
+  registerDocStorageRoute(ctx, { docStorage: true }, () => {});
+  const res = {
+    status: 0,
+    headers: {},
+    body: '',
+    headersSent: false,
+    writableEnded: false,
+    writeHead(status, headers) { this.status = status; this.headers = headers || {}; this.headersSent = true; return this; },
+    write(chunk) { this.body += String(chunk); return true; },
+    end(chunk) { if (chunk) this.body += String(chunk); this.writableEnded = true; },
+    flushHeaders() {},
+    on() {},
+  };
+  // 畸形 req（没有 headers）→ guard 内部抛 TypeError，兜底层必须吞掉。
+  await routes[0].handler({ url: '/lunheng-doc/list', method: 'GET' }, res);
+  assert.equal(res.status, 500);
+  const body = JSON.parse(res.body);
+  assert.equal(body.error.code, 'internal');
+  assert.match(body.error.message, /内部错误/);
+  assert.ok(!/TypeError|at .*\.mjs|D:\\\\|C:\\\\/.test(res.body));
 });

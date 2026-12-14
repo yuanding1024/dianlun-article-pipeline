@@ -23,7 +23,7 @@ every character you edit in the UI lands back on disk as a Markdown file.
 | ✏️ | **Inline editing** | Double-click any paragraph to type directly; Ctrl+Enter / Esc / blur saves, Ctrl+Z undoes |
 | 🎯 | **Real background material** | Paste the actual event flow, interview quotes or must-appear facts; the model writes from them instead of inventing |
 | ↩️ | **Undo everything** | Every accept or inline edit is a snapshot; 20-step undo stack, via Ctrl/Cmd+Z or the toolbar button |
-| 🔑 | **Bring your own key** | DeepSeek or Kimi; the key is written only to `~/.dsh/lunheng/credentials.json`, never echoed, never logged |
+| 🔑 | **Bring your own key** | DeepSeek, Kimi, Qwen, GLM, OpenAI presets or your own endpoint; the key is written only to `~/.dsh/lunheng/credentials.json`, never echoed, never logged |
 | 💾 | **Local autosave** | Debounced 2-second save to `run/<project>/doc.json`; the history list switches back to any earlier draft |
 | 📤 | **Four export formats** | Word / PDF / Markdown / TXT — ready to hand in |
 | 🎛️ | **30 scenarios × 9 tones** | From course papers and proposals to long-form blog posts, each with its own default length |

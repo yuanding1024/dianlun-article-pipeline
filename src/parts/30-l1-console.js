@@ -401,9 +401,27 @@ function LHConsole(props) {
   var guideOpen = pairGuide[0];
   var setGuideOpen = pairGuide[1];
 
-  var pairKeys = react.useState({ deepseek: '', kimi: '' });
+  var pairKeys = react.useState({});
   var keyInputs = pairKeys[0];
   var setKeyInputs = pairKeys[1];
+
+  // 阶段 14：自定义模型的 URL / Model ID 是**非密值**，可从 /status 回显；
+  // Key 仍然只上行不回显（所以 keyInputs 单独一份，重置就是清空）。
+  var pairCustom = react.useState({ baseUrl: '', model: '' });
+  var customInputs = pairCustom[0];
+  var setCustomInputs = pairCustom[1];
+  // 只有用户真的在设置里改过这两项，保存时才回写 L1 表单；否则 /status 的回显值
+  // 会把用户在 L1 手填、还没保存的地址悄悄换掉（审计 P2-6）。
+  var pairCustomTouched = react.useState(false);
+  var customTouched = pairCustomTouched[0];
+  var setCustomTouched = pairCustomTouched[1];
+  // 异步竞态用 ref：/status 回来时如果用户已经在设置里改过，就别覆盖他刚敲的字。
+  var customTouchedRef = react.useRef(false);
+
+  // 阶段 14：一键清空表单。点击先弹自绘确认层，不直接抹掉整页输入（防误点）。
+  var pairClearAsk = react.useState(false);
+  var clearAsk = pairClearAsk[0];
+  var setClearAsk = pairClearAsk[1];
 
   var pairKeyStatus = react.useState(null);
   var keyStatus = pairKeyStatus[0];
@@ -603,6 +621,22 @@ function LHConsole(props) {
   }
 
   /**
+   * 阶段 14：一键清空表单。
+   * 只重置**表单**（场景/语气/模型/题目/字数/要求/素材/自定义模型两字段），
+   * 不动 doc、历史文稿、Key 与 consent / guide 标记——那些不是"表单内容"。
+   * 同时落 localStorage，刷新后回来仍是默认值。
+   */
+  function clearForm() {
+    var base = LH_L1.defaults();
+    setCfg(base);
+    LH_L1.saveCfg(base);
+    setErr(null);
+    setProgress(0);
+    setNote('表单已清空');
+    setClearAsk(false);
+  }
+
+  /**
    * 导入是显式动作：拿到 doc 立刻 setDoc，再马上 flush 一次——不能让它「等 2 秒防抖」，
    * 否则用户导入后立刻关掉页面就丢稿。导入必然是新 projectId，旧稿自动留在历史文稿，
    * 所以**不弹「新建 / 覆盖」**二选一。
@@ -641,9 +675,33 @@ function LHConsole(props) {
     setSettingsOpen(true);
     setKeyMsg(null);
     setKeyStatus(null);
-    setKeyInputs({ deepseek: '', kimi: '' });
+    setKeyInputs({});
+    setCustomTouched(false);
+    customTouchedRef.current = false;
+    // 打开时先用 L1 表单里已有的值回显；/status 到了再用宿主权威值覆盖。
+    setCustomInputs({ baseUrl: String(cfg.customBaseUrl || ''), model: String(cfg.customModel || '') });
     LH_L1.fetchStatus().then(function (status) {
-      if (aliveRef.current) setKeyStatus(status);
+      if (!aliveRef.current) return;
+      setKeyStatus(status);
+      // custom 的 baseUrl/model 是用户自己填的非密值，宿主允许回显；Key 永远不在响应里。
+      var custom = status && status.providers && status.providers.custom;
+      if (custom && !customTouchedRef.current) {
+        var hostBaseUrl = typeof custom.baseUrl === 'string' ? custom.baseUrl : '';
+        var hostModel = typeof custom.model === 'string' ? custom.model : '';
+        setCustomInputs({ baseUrl: hostBaseUrl, model: hostModel });
+        // 表单里还空着就顺手预填：用户配好设置后回 L1 选「自定义模型」即可直接生成。
+        var needBaseUrl = !String(cfg.customBaseUrl || '').trim() && hostBaseUrl;
+        var needModel = !String(cfg.customModel || '').trim() && hostModel;
+        if (needBaseUrl || needModel) {
+          setCfg(function (old) {
+            var next = Object.assign({}, old);
+            if (needBaseUrl) next.customBaseUrl = hostBaseUrl;
+            if (needModel) next.customModel = hostModel;
+            LH_L1.saveCfg(next);
+            return next;
+          });
+        }
+      }
     }).catch(function (e) {
       if (aliveRef.current) setKeyMsg({ kind: 'err', text: '读取配置失败：' + (e && e.message ? e.message : String(e)) });
     });
@@ -651,7 +709,10 @@ function LHConsole(props) {
 
   function closeSettings() {
     setSettingsOpen(false);
-    setKeyInputs({ deepseek: '', kimi: '' });
+    setKeyInputs({});
+    setCustomInputs({ baseUrl: '', model: '' });
+    setCustomTouched(false);
+    customTouchedRef.current = false;
     setKeyMsg(null);
   }
 
@@ -664,21 +725,63 @@ function LHConsole(props) {
     setKeyMsg(null);
   }
 
+  function updateCustom(key, value) {
+    setCustomInputs(function (old) {
+      var next = Object.assign({}, old);
+      next[key] = value;
+      return next;
+    });
+    setCustomTouched(true);
+    customTouchedRef.current = true;
+    setKeyMsg(null);
+  }
+
+  /** 设置弹窗保存：预设模型只有 Key；自定义模型三个字段一起走形状 B。 */
   function saveKeySettings() {
-    var keys = {
-      deepseek: keyInputs.deepseek || '',
-      kimi: keyInputs.kimi || '',
-    };
-    if (!keys.deepseek.trim() && !keys.kimi.trim()) {
-      setKeyMsg({ kind: 'err', text: '至少填写一个 Key（DeepSeek 或 Kimi）。' });
+    var updates = {};
+    LH_L1.MODELS.forEach(function (m) {
+      if (m.custom) return;
+      var key = String(keyInputs[m.code] || '').trim();
+      if (key) updates[m.code] = key;
+    });
+    var custom = {};
+    var customKey = String(keyInputs.custom || '').trim();
+    var customBaseUrl = String(customInputs.baseUrl || '').trim();
+    var customModel = String(customInputs.model || '').trim();
+    if (customKey) custom.apiKey = customKey;
+    if (customBaseUrl) custom.baseUrl = customBaseUrl;
+    if (customModel) custom.model = customModel;
+    if (Object.keys(custom).length) updates.custom = custom;
+    if (!Object.keys(updates).length) {
+      setKeyMsg({ kind: 'err', text: '至少填写一个 Key，或填写自定义模型的 Base URL / Model ID。' });
       return;
+    }
+    // 明显写错的 URL 不必白跑一趟宿主；宿主侧仍会再判定一次（客户端只是预检）。
+    if (customBaseUrl) {
+      var urlCheck = LH_L1.checkCustomBaseUrl(customBaseUrl);
+      if (!urlCheck.ok) {
+        setKeyMsg({ kind: 'err', text: urlCheck.message });
+        return;
+      }
     }
     setKeyBusy(true);
     setKeyMsg(null);
-    LH_L1.saveKeys(keys).then(function (res) {
+    LH_L1.saveKeys(updates).then(function (res) {
       if (!aliveRef.current) return;
-      // 清空输入框，绝不在界面上回显 Key。
-      setKeyInputs({ deepseek: '', kimi: '' });
+      // 清空输入框，绝不在界面上回显 Key；baseUrl / model 保留刚才的回显值。
+      setKeyInputs({});
+      // 设置里配好自定义模型后，L1 表单应当「保存即可用」：把非空项同步进 cfg 并落盘。
+      // 但**只在用户真的改过这两项时**才回写——否则 /status 回显的旧值会盖掉用户在 L1
+      // 手填、还没保存的地址（审计 P2-6）。
+      if (customTouched && (customBaseUrl || customModel)) {
+        setCfg(function (old) {
+          var next = Object.assign({}, old);
+          if (customBaseUrl) next.customBaseUrl = customBaseUrl;
+          if (customModel) next.customModel = customModel;
+          LH_L1.saveCfg(next);
+          return next;
+        });
+      }
       setKeyMsg({ kind: 'ok', text: '已保存到本机凭据文件（不会回显 Key）。' });
       if (res && res.configured) {
         setKeyStatus(function (old) {
@@ -705,20 +808,64 @@ function LHConsole(props) {
   }
 
   if (settingsOpen) {
+    var settingsUrlCheck = LH_L1.checkCustomBaseUrl(customInputs.baseUrl);
     return h('div', { style: L1S.overlay, role: 'dialog', 'aria-modal': 'true', 'aria-label': '模型与 Key 设置' },
       h('div', { style: L1S.dialog },
         h('div', { style: L1S.dialogTitle }, '⚙️ 模型与 Key 设置'),
         h('div', { style: L1S.dialogNote },
           'Key 只通过本机回环路由写入 ~/.dsh/lunheng/credentials.json；不会回显、不进日志、不进代码仓。' +
-          '没有填写的那一项会保留原值。'),
+          '没有填写的那一项会保留原值。自定义模型的 Base URL 与 Model ID 是普通配置，会回显便于核对。'),
         LH_L1.MODELS.map(function (m) {
-          return h('div', { key: m.code, style: L1S.providerCard },
+          var p = keyStatus && keyStatus.providers && keyStatus.providers[m.code];
+          var shownModel = m.custom ? ((p && p.model) || 'URL 与 Model ID 由你填写') : m.model;
+          return h('div', { key: m.code, style: L1S.providerCard, 'data-lh-provider-card': m.code },
             h('div', { style: L1S.providerHead },
               h('span', { style: L1S.providerName }, m.label),
-              h('span', { style: L1S.small }, m.model),
+              h('span', { style: L1S.small }, shownModel),
               h('span', { style: providerStatusText(m.code).indexOf('已配置') === 0 ? L1S.statusOk : L1S.statusOff },
                 providerStatusText(m.code))),
-            h('input', {
+            m.custom ? h('div', { style: L1S.field },
+              h('span', { style: L1S.small }, 'Base URL（公网必须 https；本机回环可用 http）'),
+              h('input', {
+                type: 'text',
+                style: L1S.keyInput,
+                value: customInputs.baseUrl || '',
+                placeholder: 'https://api.example.com/v1',
+                maxLength: LH_L1.MAX_CUSTOM_BASE_URL,
+                'aria-label': '自定义模型 Base URL',
+                'data-lh-custom-base-url': '1',
+                spellCheck: false,
+                disabled: keyBusy,
+                onChange: function (e) { updateCustom('baseUrl', e.target.value); },
+              }),
+              // 私网不是校验失败：宿主未开 LUNHENG_ALLOW_PRIVATE_UPSTREAM=1 时才拒，这里只做中性提示。
+              (String(customInputs.baseUrl || '').trim() && settingsUrlCheck.warning)
+                ? h('span', { style: L1S.note, 'data-lh-custom-url-warn': '1' }, settingsUrlCheck.warning)
+                : null,
+              h('span', { style: L1S.small }, 'Model ID（上游接口的 model 字段）'),
+              h('input', {
+                type: 'text',
+                style: L1S.keyInput,
+                value: customInputs.model || '',
+                placeholder: '例如 my-model',
+                maxLength: LH_L1.MAX_CUSTOM_MODEL,
+                'aria-label': '自定义模型 Model ID',
+                'data-lh-custom-model': '1',
+                spellCheck: false,
+                disabled: keyBusy,
+                onChange: function (e) { updateCustom('model', e.target.value); },
+              }),
+              h('input', {
+                type: 'password',
+                style: L1S.keyInput,
+                value: keyInputs.custom || '',
+                placeholder: '粘贴自定义模型 API Key（留空 = 保留原值）',
+                'aria-label': '自定义模型 API Key',
+                autoComplete: 'new-password',
+                spellCheck: false,
+                disabled: keyBusy,
+                onChange: function (e) { updateKey('custom', e.target.value); },
+              })) : h('input', {
               type: 'password',
               style: L1S.keyInput,
               value: keyInputs[m.code] || '',
@@ -777,6 +924,27 @@ function LHConsole(props) {
           h('button', { type: 'button', style: L1S.ghost, onClick: closeImport }, '取消'))));
   }
 
+  // 阶段 14：清空表单的确认层（自绘；项目自阶段 7 起不用浏览器原生确认框）。
+  if (clearAsk) {
+    return h('div', { style: L1S.overlay, role: 'dialog', 'aria-modal': 'true', 'aria-label': '清空表单' },
+      h('div', { style: L1S.dialog },
+        h('div', { style: L1S.dialogTitle }, '清空表单'),
+        h('div', { style: L1S.dialogNote }, '确定要清空当前表单吗？（不会影响历史文稿）'),
+        h('div', { style: L1S.dialogActions },
+          h('button', {
+            type: 'button',
+            style: L1S.ghost,
+            onClick: function () { setClearAsk(false); },
+            'data-lh-clear-cancel': '1',
+          }, '取消'),
+          h('button', {
+            type: 'button',
+            style: L1S.danger,
+            onClick: clearForm,
+            'data-lh-clear-confirm': '1',
+          }, '确定清空'))));
+  }
+
   if (asking) {
     var modelLabel = (LH_L1.modelByCode(cfg.model) || LH_L1.MODELS[0]).label;
     return h('div', { style: L1S.consent },
@@ -832,13 +1000,14 @@ function LHConsole(props) {
       'aria-label': '模型服务',
       onChange: function (e) { patch('model', e.target.value); },
     }, LH_L1.MODELS.map(function (m) {
-      return h('option', { key: m.code, value: m.code }, m.label + '（' + m.model + '）');
+      // custom 没有默认 model 可展示；其余保持「标签（默认模型）」的旧口径。
+      return h('option', { key: m.code, value: m.code }, m.custom ? m.label : m.label + '（' + m.model + '）');
     })),
     h('button', {
       style: L1S.ghost,
       type: 'button',
       onClick: openSettings,
-      title: '设置 DeepSeek / Kimi API Key',
+      title: '设置模型 API Key（DeepSeek / Kimi / 通义千问 / 智谱 GLM / OpenAI / 自定义）',
     }, '⚙️ 设置'),
     h('button', {
       style: L1S.ghost,
@@ -854,6 +1023,47 @@ function LHConsole(props) {
       title: '切到预览台：有稿直接编辑，没稿也能翻左侧历史文稿',
       'data-lh-switch': '1',
     }, '切换工作台')));
+
+  // 阶段 14：选中「自定义模型」才展开这两个输入框——URL 与 Model ID 只在这一路出现。
+  if (cfg.model === 'custom') {
+    var customUrlCheck = LH_L1.checkCustomBaseUrl(cfg.customBaseUrl);
+    kids.push(h('div', { style: L1S.row, key: 'custom-model' },
+      h('div', { style: Object.assign({}, L1S.field, { flex: '1 1 280px' }) },
+        h('label', { style: L1S.label }, '自定义模型 Base URL'),
+        h('input', {
+          style: L1S.keyInput,
+          value: cfg.customBaseUrl,
+          disabled: busy,
+          placeholder: 'https://api.example.com/v1',
+          maxLength: LH_L1.MAX_CUSTOM_BASE_URL,
+          'aria-label': '自定义模型 Base URL',
+          'data-lh-custom-base-url': '1',
+          spellCheck: false,
+          onChange: function (e) { patch('customBaseUrl', e.target.value); },
+        })),
+      h('div', { style: Object.assign({}, L1S.field, { flex: '1 1 200px' }) },
+        h('label', { style: L1S.label }, 'Model ID'),
+        h('input', {
+          style: L1S.keyInput,
+          value: cfg.customModel,
+          disabled: busy,
+          placeholder: '例如 my-model',
+          maxLength: LH_L1.MAX_CUSTOM_MODEL,
+          'aria-label': '自定义模型 Model ID',
+          'data-lh-custom-model': '1',
+          spellCheck: false,
+          onChange: function (e) { patch('customModel', e.target.value); },
+        }))));
+    if (String(cfg.customBaseUrl || '').trim() && !customUrlCheck.ok) {
+      kids.push(h('div', { style: L1S.err, key: 'custom-url-err', 'data-lh-custom-url-err': '1' }, customUrlCheck.message));
+    } else if (customUrlCheck.ok && customUrlCheck.warning) {
+      // 私网不是错误：宿主是否放行由 env 决定，客户端只提示。
+      kids.push(h('div', { style: L1S.note, key: 'custom-url-warn', 'data-lh-custom-url-warn': '1' }, customUrlCheck.warning));
+    } else {
+      kids.push(h('div', { style: L1S.small, key: 'custom-url-hint' },
+        '公网地址必须 https；本机回环地址（127.0.0.1 / localhost / [::1]）可用 http。'));
+    }
+  }
 
   kids.push(h('div', { style: L1S.row, key: 'row2' },
     h('input', {
@@ -877,7 +1087,16 @@ function LHConsole(props) {
       style: busy ? L1S.danger : sPrimary,
       onClick: busy ? cancel : start,
       title: busy ? '停止本次生成' : '按当前设置生成初稿',
-    }, busy ? '停止' : '生成初稿')));
+    }, busy ? '停止' : '生成初稿'),
+    // 阶段 14：一键清空表单。与「生成初稿」同一行、紧跟其后；生成中禁用（避免清掉正在用的输入）。
+    h('button', {
+      style: L1S.ghost,
+      type: 'button',
+      onClick: function () { setClearAsk(true); },
+      disabled: busy,
+      title: '清空题目、要求、素材等表单内容（不影响历史文稿）',
+      'data-lh-clear-form': '1',
+    }, '清空表单')));
 
   kids.push(h('div', { style: L1S.field, key: 'req' },
     h('label', { style: L1S.label }, '详细要求（可选，支持长文本）'),

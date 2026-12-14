@@ -84,9 +84,15 @@ var LH_L1 = (function () {
     { code: 'humorous', label: '幽默风趣' },
   ];
 
+  // 模型表：顺序与宿主 `lib/edit.mjs` 的 PROVIDERS / MODELS **同序同码同标签同地址**（测试对账）。
+  // `custom` 的 baseUrl/model 只能由用户填，所以这里是空串；UI 靠 custom:true 展开两个输入框。
   var MODELS = [
-    { code: 'deepseek', label: 'DeepSeek', model: 'deepseek-chat' },
-    { code: 'kimi', label: 'Kimi', model: 'moonshot-v1-8k' },
+    { code: 'deepseek', label: 'DeepSeek', model: 'deepseek-chat', baseUrl: 'https://api.deepseek.com' },
+    { code: 'kimi', label: 'Kimi', model: 'moonshot-v1-8k', baseUrl: 'https://api.moonshot.cn/v1' },
+    { code: 'qwen', label: '通义千问', model: 'qwen-plus', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1' },
+    { code: 'glm', label: '智谱 GLM', model: 'glm-4-plus', baseUrl: 'https://open.bigmodel.cn/api/paas/v4' },
+    { code: 'openai', label: 'OpenAI', model: 'gpt-4o-mini', baseUrl: 'https://api.openai.com/v1' },
+    { code: 'custom', label: '自定义模型', model: '', baseUrl: '', custom: true },
   ];
 
   var MAX_REQUIREMENTS = 5000;
@@ -95,6 +101,10 @@ var LH_L1 = (function () {
   var MAX_RAW_MATERIAL = 10000;
   var MIN_WORDS = 300;
   var MAX_WORDS = 20000;
+  // 阶段 14：自定义模型的 URL / Model ID 上限，与宿主 §4.1 的字段长度限制同值。
+  var MAX_CUSTOM_BASE_URL = 300;
+  var MAX_CUSTOM_MODEL = 120;
+  var CUSTOM_MODEL_RE = /^[A-Za-z0-9._:\/@-]{1,120}$/;
 
   var LS_CFG = 'lunheng.l1.cfg';
   var LS_CONSENT = 'lunheng.l1.consent';
@@ -156,6 +166,137 @@ var LH_L1 = (function () {
     return null;
   }
 
+  // ── 阶段 14：自定义模型 Base URL 预检 ──────────────────────────────────────
+  // 客户端只做「填错了立刻提示」，宿主 `validateUpstreamBaseUrl()` 才是权威；
+  // 判定顺序与文案矩阵和宿主逐条对齐（两边测试用同一组样例对账）。
+  // 局限：只在字符串层判定，不做 DNS 解析后的二次校验（DNS rebinding 拦不住），
+  // 残余风险与 redirect:'error' 的边界写在 SECURITY.md。
+
+  function bareHost(host) {
+    // 末尾的点是 FQDN 写法（`localhost.` / `10.0.0.5.`），剥掉才判得准；否则能绕过回环/私网判定。
+    return String(host == null ? '' : host).toLowerCase()
+      .replace(/^\[/, '').replace(/\]$/, '').replace(/\.+$/, '');
+  }
+
+  /** 点分十进制 IPv4 → 四段数字；不是 IPv4 或某段越界时返回 null。 */
+  function ipv4Parts(host) {
+    var m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(String(host || ''));
+    if (!m) return null;
+    var out = [];
+    for (var i = 1; i <= 4; i++) {
+      var n = Number(m[i]);
+      if (!Number.isInteger(n) || n > 255) return null;
+      out.push(n);
+    }
+    return out;
+  }
+
+  /** 把 `[::ffff:127.0.0.1]` 这类 IPv4-mapped IPv6 还原成点分四段，否则回环/私网可借 IPv6 写法绕过。 */
+  function mappedIpv4(host) {
+    var m = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(String(host || ''));
+    if (!m) return null;
+    var hi = parseInt(m[1], 16);
+    var lo = parseInt(m[2], 16);
+    return [(hi >> 8) & 255, hi & 255, (lo >> 8) & 255, lo & 255];
+  }
+
+  /** 回环总是允许（且允许 http）——这是 Ollama / LM Studio 这类本机服务的唯一形态。 */
+  function isLoopbackHost(host) {
+    var h = bareHost(host);
+    if (h === 'localhost' || /\.localhost$/.test(h)) return true;
+    if (h === '::1' || h === '0:0:0:0:0:0:0:1') return true;
+    var mapped = mappedIpv4(h);
+    if (mapped) return mapped[0] === 127;
+    var p = ipv4Parts(h);
+    return !!(p && p[0] === 127);
+  }
+
+  /** 链路本地 / 云元数据 / 组播 / 保留地址：一律拒，不给 env 开关。 */
+  function isBlockedHost(host) {
+    var h = bareHost(host);
+    // 回环单独放行（`::1` / IPv4-mapped 的 127.x），交给 isLoopbackHost 管。
+    if (isLoopbackHost(h)) return false;
+    if (h === 'metadata.google.internal' || h === 'instance-data' || h === 'metadata') return true;
+    if (h === 'fd00:ec2::254') return true;
+    var mapped = mappedIpv4(h);
+    var p = mapped || ipv4Parts(h);
+    if (p) {
+      if (p[0] === 0) return true; // 0.0.0.0/8
+      if (p[0] === 169 && p[1] === 254) return true; // 169.254.0.0/16
+      if (p[0] === 100 && p[1] === 100 && p[2] === 100 && p[3] === 200) return true; // 阿里云元数据
+      if (p[0] >= 224) return true; // 224/4 组播 + 240/4 保留（含 255.255.255.255）
+      return false;
+    }
+    if (/^fe[89ab][0-9a-f]?:/.test(h)) return true; // fe80::/10
+    if (/^ff[0-9a-f]{2}:/.test(h)) return true; // IPv6 组播
+    if (h === '::') return true;
+    if (h.indexOf(':') >= 0) {
+      // IPv6 字面量只接受全局单播 2000::/3（ULA `fc00::/7` 例外，那是私网，走 warning 口径）。
+      // 挡住 `::7f00:1` 这类 IPv4-compatible 写法，避免「换个 IPv6 写法」绕过回环判定。
+      if (/^f[cd][0-9a-f]{2}:/.test(h)) return false;
+      return !/^[23][0-9a-f]{3}:/.test(h);
+    }
+    return false;
+  }
+
+  /** 私网 / ULA / .local / .internal：默认拒（宿主可用 LUNHENG_ALLOW_PRIVATE_UPSTREAM=1 放开）。 */
+  function isPrivateHost(host) {
+    var h = bareHost(host);
+    // 后缀表必须与宿主 `lib/edit.mjs` 的 isPrivateHost 同值，否则 `nas.lan` 这类地址
+    // 客户端放行、宿主 400，用户要等到点生成才知道（审计 P2-5）。
+    if (/\.local$/.test(h) || /\.internal$/.test(h) || /\.lan$/.test(h) || /\.home\.arpa$/.test(h)) return true;
+    var mapped = mappedIpv4(h);
+    var p = mapped || ipv4Parts(h);
+    if (p) {
+      if (p[0] === 10) return true;
+      if (p[0] === 172 && p[1] >= 16 && p[1] <= 31) return true;
+      if (p[0] === 192 && p[1] === 168) return true;
+      if (p[0] === 100 && p[1] >= 64 && p[1] <= 127) return true; // 100.64/10
+      return false;
+    }
+    if (/^f[cd][0-9a-f]{2}:/.test(h)) return true; // fc00::/7
+    return false;
+  }
+
+  /**
+   * §2.2 的客户端镜像：`{ ok, message }`，本机回环 / 私网地址额外带 `warning`。
+   * 只做预检、不读 env；回环与私网一律放行（宿主用 LUNHENG_ALLOW_PRIVATE_UPSTREAM 裁决），
+   * 元数据 / 链路本地 / 组播 / 保留地址仍直接拒。最终判定以宿主为准。
+   */
+  function checkCustomBaseUrl(raw) {
+    var text = String(raw == null ? '' : raw).trim();
+    if (!text) return { ok: false, message: '请填写自定义模型的 Base URL（例如 https://api.example.com/v1）' };
+    if (text.length > MAX_CUSTOM_BASE_URL) {
+      return { ok: false, message: 'Base URL 过长（最多 ' + MAX_CUSTOM_BASE_URL + ' 个字符）' };
+    }
+    var url;
+    try { url = new URL(text); } catch { return { ok: false, message: 'Base URL 格式不正确，请填写完整地址（含 https://）' }; }
+    var scheme = String(url.protocol || '').toLowerCase();
+    if (scheme !== 'http:' && scheme !== 'https:') return { ok: false, message: 'Base URL 只支持 http / https 协议' };
+    if (url.username || url.password) return { ok: false, message: 'Base URL 里不能包含用户名或密码' };
+    if (url.search || url.hash) return { ok: false, message: 'Base URL 不能带查询串（? 或 #）' };
+    var host = String(url.hostname || '');
+    if (!host) return { ok: false, message: 'Base URL 缺少主机名' };
+    var loopback = isLoopbackHost(host);
+    if (isBlockedHost(host)) {
+      return { ok: false, message: '不允许使用该地址（链路本地 / 云元数据 / 组播 / 保留地址）' };
+    }
+    // 阶段 14/15 加固：回环与私网都不再默认放行——它们同属「需要宿主 env 才使用」的本机/内网目标。
+    // 客户端读不到 env，硬拦会让 LUNHENG_ALLOW_PRIVATE_UPSTREAM=1 在 UI 里永远用不上，
+    // 所以这里放行并给 warning（含 http 明文：宿主放开私网时允许，否则 400），最终由宿主判定。
+    if (loopback || isPrivateHost(host)) {
+      return {
+        ok: true,
+        message: '',
+        warning: '本机回环 / 私网地址需要宿主设置 LUNHENG_ALLOW_PRIVATE_UPSTREAM=1 才会被使用',
+      };
+    }
+    if (scheme === 'http:') {
+      return { ok: false, message: '公网地址必须使用 https（否则 Key 会明文过网）' };
+    }
+    return { ok: true, message: '' };
+  }
+
   function defaults() {
     return {
       scenario: 'course',
@@ -165,6 +306,9 @@ var LH_L1 = (function () {
       words: 3000,
       requirements: '',
       rawMaterial: '',
+      // 阶段 14：自定义模型的非密字段。选「自定义模型」时才参与校验与请求。
+      customBaseUrl: '',
+      customModel: '',
     };
   }
 
@@ -183,6 +327,8 @@ var LH_L1 = (function () {
       if (Number.isFinite(words)) cfg.words = Math.min(MAX_WORDS, Math.max(MIN_WORDS, Math.round(words)));
       if (typeof parsed.requirements === 'string') cfg.requirements = parsed.requirements.slice(0, MAX_REQUIREMENTS);
       if (typeof parsed.rawMaterial === 'string') cfg.rawMaterial = parsed.rawMaterial.slice(0, MAX_RAW_MATERIAL);
+      if (typeof parsed.customBaseUrl === 'string') cfg.customBaseUrl = parsed.customBaseUrl.slice(0, MAX_CUSTOM_BASE_URL);
+      if (typeof parsed.customModel === 'string') cfg.customModel = parsed.customModel.slice(0, MAX_CUSTOM_MODEL);
     } catch { /* 坏存档：回落默认，不阻断 UI */ }
     return cfg;
   }
@@ -197,6 +343,8 @@ var LH_L1 = (function () {
         words: Number(cfg.words) || 3000,
         requirements: String(cfg.requirements || '').slice(0, MAX_REQUIREMENTS),
         rawMaterial: String(cfg.rawMaterial || '').slice(0, MAX_RAW_MATERIAL),
+        customBaseUrl: String(cfg.customBaseUrl || '').slice(0, MAX_CUSTOM_BASE_URL),
+        customModel: String(cfg.customModel || '').slice(0, MAX_CUSTOM_MODEL),
       }));
     } catch { /* noop */ }
   }
@@ -226,6 +374,18 @@ var LH_L1 = (function () {
     if (!cfg || !scenarioByCode(cfg.scenario)) return '请选择写作场景';
     if (cfg.tone && !toneByCode(cfg.tone)) return '请选择语气';
     if (cfg.model && !modelByCode(cfg.model)) return '请选择模型';
+    // 自定义模型必须两项都齐：URL 走 §2 策略，Model ID 走宿主的字符白名单。
+    // 其它模型**忽略**这两个字段（用户切回预设后残留的旧值不参与校验，也不上行）。
+    // 注意：本机回环 / 私网 URL 返回 ok:true + warning（宿主才决定是否放行），warning 不算校验失败。
+    if (cfg.model === 'custom') {
+      if (!String(cfg.customBaseUrl || '').trim()) return '请填写自定义模型的 Base URL';
+      var urlCheck = checkCustomBaseUrl(cfg.customBaseUrl);
+      if (!urlCheck.ok) return urlCheck.message;
+      if (!String(cfg.customModel || '').trim()) return '请填写自定义模型的 Model ID';
+      if (!CUSTOM_MODEL_RE.test(String(cfg.customModel).trim())) {
+        return 'Model ID 只能包含字母、数字与 . _ : / @ -（最多 120 字符）';
+      }
+    }
     var topic = String(cfg.topic || '').trim();
     var topicChars = Array.from(topic).length;
     if (topicChars < 2) return '题目至少 2 个字';
@@ -240,7 +400,7 @@ var LH_L1 = (function () {
   }
 
   function buildDraftRequest(cfg) {
-    return {
+    var body = {
       scenario: cfg.scenario,
       tone: toneByCode(cfg.tone) ? cfg.tone : DEFAULT_TONE,
       model: modelByCode(cfg.model) ? cfg.model : DEFAULT_MODEL,
@@ -249,6 +409,12 @@ var LH_L1 = (function () {
       requirements: String(cfg.requirements || '').trim(),
       rawMaterial: String(cfg.rawMaterial || '').trim(),
     };
+    // 只有「自定义模型」这一路允许带 URL 与 Model ID；预设模型带上去宿主会 400。
+    if (body.model === 'custom') {
+      body.baseUrl = String(cfg.customBaseUrl || '').trim();
+      body.modelId = String(cfg.customModel || '').trim();
+    }
+    return body;
   }
 
   // ── 生成结果清洗 ────────────────────────────────────────────────────────────
@@ -469,6 +635,8 @@ var LH_L1 = (function () {
       var check = LH_DOC.validateDoc(body.doc);
       if (!check.ok) throw new Error('doc.json 校验失败：' + check.errors.slice(0, 2).join('；'));
       if (!body.doc.project) body.doc.project = body.id || String(id || '');
+      // 换稿即翻篇：上一稿的保存冲突不能带进这一份（否则新稿的自动保存会被永久掐死）。
+      if (saveState.state === 'conflict') setSaveState('idle');
       return body.doc;
     });
   }
@@ -477,10 +645,28 @@ var LH_L1 = (function () {
     return docApi('/delete?id=' + encodeURIComponent(String(id || '')), { method: 'POST' });
   }
 
-  function saveDocRemote(doc) {
+  function saveDocRemote(doc, opts) {
     var id = doc && (doc.project || doc.meta && doc.meta.projectId);
     if (!id) return Promise.reject(new Error('当前文稿没有 projectId'));
-    return docApi('/save', { method: 'POST', body: { id: id, doc: doc } });
+    var body = {
+      id: id,
+      doc: doc,
+      // 阶段 14 加固（双窗口并发）：0 / 缺省 = 首次保存，宿主不做冲突检查（兼容旧调用）。
+      baseSavedAt: Number(doc && doc.savedAt) || 0,
+    };
+    if (opts && opts.force) body.force = true;
+    return docApi('/save', { method: 'POST', body: body });
+  }
+
+  /**
+   * 保存成功：把服务端 savedAt 回写进这份 doc（内存 + localStorage 降级备份）。
+   * 下一次保存用它当冲突基线；写回本地备份是为了刷新后仍能识别「另一个窗口更新过」。
+   */
+  function applyRemoteSavedAt(snapshot, res) {
+    var at = res && Number(res.savedAt);
+    if (!Number.isFinite(at) || at <= 0 || !snapshot) return;
+    snapshot.savedAt = at;
+    if (currentDoc === snapshot) saveDoc(currentDoc);
   }
 
   function setSaveState(next, error) {
@@ -509,6 +695,9 @@ var LH_L1 = (function () {
 
   function flushAutosave() {
     cancelAutosave();
+    // 冲突未裁决前自动保存必须停手：继续重试只会反复撞 409，或把别人的版本盖掉。
+    // 想覆盖要走显式 saveNow({force:true})。
+    if (saveState.state === 'conflict') return Promise.resolve(null);
     if (!currentDoc || !(currentDoc.project || (currentDoc.meta && currentDoc.meta.projectId))) {
       return Promise.resolve(null);
     }
@@ -518,10 +707,16 @@ var LH_L1 = (function () {
     var snapshot = currentDoc;
     setSaveState('saving');
     return saveDocRemote(snapshot).then(function (res) {
+      applyRemoteSavedAt(snapshot, res);
       setSaveState('saved');
       return res;
     }).catch(function (e) {
-      setSaveState('error', e && e.message ? e.message : String(e));
+      if (e && e.code === 'conflict') {
+        autosavePending = false;
+        setSaveState('conflict', e && e.message ? e.message : String(e));
+      } else {
+        setSaveState('error', e && e.message ? e.message : String(e));
+      }
       return null;
     }).then(function (res) {
       autosaveBusy = false;
@@ -534,6 +729,7 @@ var LH_L1 = (function () {
   }
 
   function scheduleAutosave() {
+    if (saveState.state === 'conflict') return; // 等用户裁决覆盖或换稿，别再排队
     if (typeof window === 'undefined' || !currentDoc ||
       !(currentDoc.project || (currentDoc.meta && currentDoc.meta.projectId))) return;
     cancelAutosave();
@@ -547,9 +743,11 @@ var LH_L1 = (function () {
   /**
    * 手动保存（阶段 7 · Ctrl/Cmd+S）：立刻落盘，不等 2 秒防抖。
    * 与在途 autosave 并发时不引入新锁——两边写的都是同一份 doc，以最后落盘为准即可。
+   * `options.force === true` 用于冲突后「以本窗口覆盖」：跳过 baseSavedAt 冲突检查。
    * 一律 resolve：UI 只看 `{ok}` 分支，不该为了「保存失败」去处理未捕获拒绝。
    */
-  function saveNow() {
+  function saveNow(options) {
+    var force = !!(options && options.force);
     cancelAutosave();
     autosavePending = false;
     if (!currentDoc) return Promise.resolve({ ok: false, reason: 'no-doc' });
@@ -561,13 +759,15 @@ var LH_L1 = (function () {
     }
     var snapshot = currentDoc;
     setSaveState('saving');
-    return saveDocRemote(snapshot).then(function () {
+    return saveDocRemote(snapshot, { force: force }).then(function (res) {
+      applyRemoteSavedAt(snapshot, res);
       setSaveState('saved');
-      return { ok: true, id: snapshot.project, at: saveState.at };
+      return { ok: true, id: snapshot.project, at: saveState.at, savedAt: Number(snapshot.savedAt) || 0 };
     }).catch(function (e) {
       var msg = e && e.message ? e.message : String(e);
-      setSaveState('error', msg);
-      return { ok: false, reason: msg };
+      if (e && e.code === 'conflict') setSaveState('conflict', msg);
+      else setSaveState('error', msg);
+      return { ok: false, reason: msg, conflict: !!(e && e.code === 'conflict') };
     });
   }
 
@@ -605,7 +805,12 @@ var LH_L1 = (function () {
    * 否则接受一块会把其余块的 diff 与在途流一起清掉。
    */
   function setDoc(doc, options) {
-    if (!(options && options.keepEdits)) resetAllEdits();
+    if (!(options && options.keepEdits)) {
+      resetAllEdits();
+      // 换稿即翻篇：把上一份稿的保存冲突清掉，否则新稿的自动保存会被 conflict 守卫永久掐死。
+      // keepEdits（接受改写 / 直改同一稿）不清：那还是同一份稿，冲突仍未裁决。
+      if (saveState.state === 'conflict') setSaveState('idle');
+    }
     currentDoc = doc || null;
     if (currentDoc && !currentDoc.project) currentDoc.project = makeProjectId();
     if (currentDoc) {
@@ -745,12 +950,36 @@ var LH_L1 = (function () {
     return apiRequest('/status', { method: 'GET' });
   }
 
-  /** 只发送非空 Key；服务端合并写入，响应里没有 Key 明文。 */
-  function saveKeys(keys) {
+  /**
+   * 形状 B（阶段 14）：值可以是字符串（只写 Key），也可以是对象
+   * `{apiKey?, baseUrl?, model?}`（写 Key 并改地址 / 模型，只改 URL 时不必带 Key）。
+   * 体固定为 `{ keys: updates }`；空值 / 空对象 / 未收录的键名一律跳过。
+   */
+  function normalizeKeyUpdate(value) {
+    if (typeof value === 'string') {
+      var key = value.trim();
+      return key ? key : null;
+    }
+    if (!value || typeof value !== 'object') return null;
+    var out = {};
+    if (typeof value.apiKey === 'string' && value.apiKey.trim()) out.apiKey = value.apiKey.trim();
+    if (typeof value.baseUrl === 'string' && value.baseUrl.trim()) out.baseUrl = value.baseUrl.trim();
+    if (typeof value.model === 'string' && value.model.trim()) out.model = value.model.trim();
+    return Object.keys(out).length ? out : null;
+  }
+
+  /** 只发送非空项；键名限定为 MODELS 里的 provider id（自由键名会变成凭据文件的写面）。 */
+  function saveKeys(updates) {
     var body = {};
-    if (keys && typeof keys.deepseek === 'string' && keys.deepseek.trim()) body.deepseek = keys.deepseek.trim();
-    if (keys && typeof keys.kimi === 'string' && keys.kimi.trim()) body.kimi = keys.kimi.trim();
-    return apiRequest('/keys', { method: 'POST', body: body });
+    if (updates && typeof updates === 'object') {
+      for (var i = 0; i < MODELS.length; i++) {
+        var id = MODELS[i].code;
+        if (!Object.prototype.hasOwnProperty.call(updates, id)) continue;
+        var item = normalizeKeyUpdate(updates[id]);
+        if (item !== null) body[id] = item;
+      }
+    }
+    return apiRequest('/keys', { method: 'POST', body: { keys: body } });
   }
 
   // ── Level 2 分块改写（阶段 4）──────────────────────────────────────────────
@@ -805,6 +1034,12 @@ var LH_L1 = (function () {
       text: String(text == null ? '' : text),
       model: modelByCode(model) ? model : DEFAULT_MODEL,
     };
+    // 改写入口没有表单上下文，custom 的 URL / Model ID 只能从本地配置里取。
+    if (body.model === 'custom') {
+      var cfg = loadCfg();
+      body.baseUrl = String(cfg.customBaseUrl || '').trim();
+      body.modelId = String(cfg.customModel || '').trim();
+    }
     var s = String(style == null ? '' : style).trim();
     if (s) body.style = s.slice(0, 60);
     return body;
@@ -1362,6 +1597,9 @@ var LH_L1 = (function () {
     MAX_REQUIREMENTS: MAX_REQUIREMENTS,
     MAX_RAW_MATERIAL: MAX_RAW_MATERIAL,
     MAX_IMPORT_CHARS: MAX_IMPORT_CHARS,
+    // 阶段 14：自定义模型
+    MAX_CUSTOM_BASE_URL: MAX_CUSTOM_BASE_URL,
+    MAX_CUSTOM_MODEL: MAX_CUSTOM_MODEL,
     PANEL_KEY: PANEL_KEY,
     LS_CFG: LS_CFG,
     LS_CONSENT: LS_CONSENT,
@@ -1386,6 +1624,8 @@ var LH_L1 = (function () {
     defaults: defaults,
     loadCfg: loadCfg,
     saveCfg: saveCfg,
+    // 阶段 14：自定义模型 Base URL 预检（宿主才是权威）
+    checkCustomBaseUrl: checkCustomBaseUrl,
     hasConsent: hasConsent,
     grantConsent: grantConsent,
     hasSeenGuide: hasSeenGuide,

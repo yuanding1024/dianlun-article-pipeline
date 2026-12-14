@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import { DRAFT_SCENARIOS, DRAFT_TONES, OP_SPEC, DRAFT_MAX_RAW_MATERIAL } from '../lib/edit.mjs';
+import { DRAFT_SCENARIOS, DRAFT_TONES, OP_SPEC, DRAFT_MAX_RAW_MATERIAL, PROVIDERS, MODELS as HOST_MODELS, validateUpstreamBaseUrl } from '../lib/edit.mjs';
 
 // 和发布完全相同的源码：构建时是原样拼接，这里也是原样 eval。
 const docSrc = readFileSync(new URL('../src/parts/10-doc-model.js', import.meta.url), 'utf8');
@@ -33,7 +33,42 @@ test('L1 场景码表与宿主 /draft 校验表完全一致', () => {
   }
   assert.deepEqual(grouped.sort(), LH_L1.SCENARIOS.map((s) => s.code).sort());
   assert.equal(LH_L1.TONES.length, 9);
-  assert.deepEqual(LH_L1.MODELS.map((m) => m.code), ['deepseek', 'kimi']);
+  assert.deepEqual(LH_L1.MODELS.map((m) => m.code), ['deepseek', 'kimi', 'qwen', 'glm', 'openai', 'custom']);
+});
+
+test('模型表：客户端 MODELS 与宿主 PROVIDERS / MODELS 同序同码同标签同地址（阶段 14）', () => {
+  // 冻结契约 §1 的整张表；顺序即下拉顺序，custom 永远最后。
+  const expected = [
+    ['deepseek', 'DeepSeek', 'deepseek-chat', 'https://api.deepseek.com'],
+    ['kimi', 'Kimi', 'moonshot-v1-8k', 'https://api.moonshot.cn/v1'],
+    ['qwen', '通义千问', 'qwen-plus', 'https://dashscope.aliyuncs.com/compatible-mode/v1'],
+    ['glm', '智谱 GLM', 'glm-4-plus', 'https://open.bigmodel.cn/api/paas/v4'],
+    ['openai', 'OpenAI', 'gpt-4o-mini', 'https://api.openai.com/v1'],
+    ['custom', '自定义模型', '', ''],
+  ];
+  assert.deepEqual(
+    LH_L1.MODELS.map((m) => [m.code, m.label, m.model, m.baseUrl]),
+    expected,
+    '客户端模型表必须与契约 §1 逐项一致（含顺序）',
+  );
+
+  // 与宿主两侧同源：PROVIDERS 是宿主真源，MODELS 是宿主导出给 /status 的视图。
+  const hostProviders = Object.values(PROVIDERS);
+  assert.deepEqual(LH_L1.MODELS.map((m) => m.code), hostProviders.map((p) => p.id), 'provider 顺序不一致');
+  assert.deepEqual(LH_L1.MODELS.map((m) => m.code), HOST_MODELS.map((m) => m.id), '宿主 MODELS 顺序不一致');
+  for (const model of LH_L1.MODELS) {
+    const host = PROVIDERS[model.code];
+    assert.ok(host, `宿主缺少 provider：${model.code}`);
+    assert.equal(model.label, host.label, `${model.code} label 不一致`);
+    assert.equal(model.model, host.model, `${model.code} 默认模型不一致`);
+    assert.equal(model.baseUrl, host.baseUrl, `${model.code} baseUrl 不一致`);
+  }
+
+  // custom 只在客户端带 custom:true；预设模型不能有这个标记（UI 靠它决定是否展开输入框）。
+  assert.equal(LH_L1.MODELS.filter((m) => m.custom === true).length, 1);
+  assert.equal(LH_L1.MODELS[LH_L1.MODELS.length - 1].code, 'custom');
+  assert.equal(LH_L1.modelByCode('custom').model, '');
+  assert.equal(LH_L1.DEFAULT_MODEL, 'deepseek');
 });
 
 test('语气库：9 档，客户端与宿主同序同码同标签（扩到 v20 的 9 档）', () => {
@@ -74,10 +109,40 @@ test('配置：默认值 / 保存后读回 / 坏存档回落', () => {
     words: 4000,
     requirements: '要求',
     rawMaterial: '真实素材',
+    customBaseUrl: '',
+    customModel: '',
   });
   assert.equal(LH_L1.defaults().rawMaterial, '', '默认无素材');
+  assert.equal(LH_L1.defaults().customBaseUrl, '', '默认无自定义 URL');
+  assert.equal(LH_L1.defaults().customModel, '', '默认无自定义 Model ID');
   assert.equal(LH_L1.MAX_RAW_MATERIAL, DRAFT_MAX_RAW_MATERIAL, '客户端与宿主的素材上限必须同值');
   assert.equal(LH_L1.MAX_RAW_MATERIAL, 10000);
+});
+
+test('配置：自定义模型两字段随 saveCfg/loadCfg 往返，超长截断（阶段 14）', () => {
+  resetCfg();
+  assert.equal(LH_L1.MAX_CUSTOM_BASE_URL, 300);
+  assert.equal(LH_L1.MAX_CUSTOM_MODEL, 120);
+
+  LH_L1.saveCfg(Object.assign(LH_L1.defaults(), {
+    model: 'custom',
+    customBaseUrl: '  https://api.example.com/v1  ',
+    customModel: 'my-model',
+  }));
+  const loaded = LH_L1.loadCfg();
+  assert.equal(loaded.model, 'custom');
+  assert.equal(loaded.customBaseUrl, '  https://api.example.com/v1  ', '读回原样，trim 交给请求体构建');
+  assert.equal(loaded.customModel, 'my-model');
+
+  // 坏存档超长：按上限截断，不炸 UI。
+  LH_L1.saveCfg(Object.assign(LH_L1.defaults(), {
+    customBaseUrl: 'https://example.com/' + 'a'.repeat(400),
+    customModel: 'm'.repeat(200),
+  }));
+  const cut = LH_L1.loadCfg();
+  assert.equal(cut.customBaseUrl.length, LH_L1.MAX_CUSTOM_BASE_URL);
+  assert.equal(cut.customModel.length, LH_L1.MAX_CUSTOM_MODEL);
+  resetCfg();
 });
 
 test('新手引导：键名固定为 lunheng_has_seen_guide，未看过 → 标记后变已看过', () => {
@@ -107,6 +172,126 @@ test('校验：空题 / 短题 / 越界字数 / 未知场景 / 语气与模型�
   assert.equal(LH_L1.validate({ scenario: 'course', topic: '题目', words: 3000, rawMaterial: 'x'.repeat(LH_L1.MAX_RAW_MATERIAL) }), null);
 });
 
+test('校验：自定义模型必须同时有合规的 baseUrl 与 modelId（阶段 14）', () => {
+  const base = { scenario: 'course', model: 'custom', topic: '题目', words: 3000 };
+  assert.equal(LH_L1.validate(base), '请填写自定义模型的 Base URL');
+  assert.equal(
+    LH_L1.validate(Object.assign({}, base, { customBaseUrl: 'http://example.com/v1', customModel: 'x' })),
+    '公网地址必须使用 https（否则 Key 会明文过网）',
+    'URL 不合规时要把策略原因原样给用户',
+  );
+  assert.equal(
+    LH_L1.validate(Object.assign({}, base, { customBaseUrl: 'http://127.0.0.1:11434/v1' })),
+    '请填写自定义模型的 Model ID',
+  );
+  assert.equal(
+    LH_L1.validate(Object.assign({}, base, { customBaseUrl: 'http://127.0.0.1:11434/v1', customModel: 'bad model!' })),
+    'Model ID 只能包含字母、数字与 . _ : / @ -（最多 120 字符）',
+  );
+  assert.equal(
+    LH_L1.validate(Object.assign({}, base, { customBaseUrl: 'http://127.0.0.1:11434/v1', customModel: 'llama3.2' })),
+    null,
+  );
+  // 私网 URL 客户端放行（宿主是否接受由 LUNHENG_ALLOW_PRIVATE_UPSTREAM 决定），不能在前端挡死。
+  assert.equal(
+    LH_L1.validate(Object.assign({}, base, { customBaseUrl: 'https://10.0.0.5/v1', customModel: 'my-model' })),
+    null,
+    '私网地址不是校验失败：本地模型服务的真实用途需要它',
+  );
+  // 非 custom 模型忽略这两个字段：切回预设后残留的旧值既不参与校验，也不上行。
+  assert.equal(
+    LH_L1.validate({ scenario: 'course', model: 'deepseek', topic: '题目', words: 3000, customBaseUrl: 'garbage', customModel: 'bad model!' }),
+    null,
+  );
+});
+
+test('自定义 URL 预检：公网 / 协议 / userinfo / query / 元数据 / IPv6 字面量与宿主同矩阵（阶段 14/15）', () => {
+  // 两边共用同一组样例：客户端 ok 必须与宿主 validateUpstreamBaseUrl(raw).ok 一致。
+  const shared = [
+    'https://api.example.com/v1',
+    'https://api.example.com/v1/', // 末尾斜杠由宿主归一，客户端放行
+    'https://api.example.com/v1/chat/completions', // 用户粘整条接口地址也放行
+    'https://api.example.com:8443/v1',
+    'https://[3fff::1]/v1', // 2000::/3 内的全局单播（3xxx 也必须放行）
+    'https://[::7f00:1]/v1', // IPv4-compatible 回环：IPv6 字面量白名单之外，两边都得拒
+    'http://example.com/v1',
+    'ftp://api.example.com',
+    'file:///etc/passwd',
+    'not a url',
+    'https://user:pass@api.example.com',
+    'https://api.example.com/v1?key=x',
+    'https://api.example.com/v1#frag',
+    'https://169.254.169.254/latest/meta-data/',
+    'https://100.100.100.200/latest',
+    'https://metadata.google.internal',
+    'https://metadata',
+    'https://0.0.0.0/v1',
+    'https://224.0.0.1',
+    'https://255.255.255.255',
+    'https://[fe80::1]/v1',
+    'https://[ff02::1]/v1',
+    'https://[::]/v1',
+    'https://' + 'a'.repeat(320),
+    '   ',
+  ];
+  for (const raw of shared) {
+    const client = LH_L1.checkCustomBaseUrl(raw);
+    const host = validateUpstreamBaseUrl(raw);
+    assert.equal(
+      client.ok,
+      host.ok,
+      `${raw}：客户端与宿主判定必须一致（宿主 ${host.code || 'ok'} / 客户端 ${client.message || 'ok'}）`,
+    );
+    if (!client.ok) assert.ok(client.message.length > 0, `${raw} 拒绝时必须给中文原因`);
+  }
+  // 非字符串按空串处理，两边都不炸。
+  assert.equal(LH_L1.checkCustomBaseUrl(null).ok, false);
+  assert.equal(LH_L1.checkCustomBaseUrl(undefined).ok, false);
+});
+
+test('自定义 URL 预检：本机回环 / 私网是**有意的差异** —— 客户端 ok + warning，宿主默认拒、allowPrivate 才放行', () => {
+  // 为什么故意不一致：客户端读不到 env，若在 validate() 里硬拦，
+  // 宿主 LUNHENG_ALLOW_PRIVATE_UPSTREAM=1（本机 Ollama / LM Studio、局域网自建服务）在 UI 里就永远用不上。
+  // 客户端放行并给 warning，最终是否可用由宿主判定。
+  const privateUrls = [
+    // 阶段 15 加固：回环也不再默认放行（SSRF 常见目标），与私网共用同一个环境变量。
+    'http://127.0.0.1:11434/v1',
+    'http://localhost:11434/v1',
+    'http://localhost.:11434/v1', // FQDN 末尾点不能成为绕过写法
+    'http://[::1]:11434/v1',
+    'https://127.0.0.1:8443/v1',
+    'https://[::ffff:7f00:1]/v1', // IPv4-mapped 回环
+    // 私网 / ULA / 局域网后缀
+    'https://10.0.0.5/v1',
+    'https://172.16.3.4/v1',
+    'https://172.20.0.1/v1',
+    'https://192.168.0.10/v1',
+    'http://192.168.1.5/v1', // 私网 http：宿主放开私网时才接受，客户端只能放行 + warning
+    'https://10.0.0.5./v1', // FQDN 末尾点不能成为绕过写法
+    'https://100.64.0.1/v1',
+    'https://[fd00::1]/v1',
+    'https://[::ffff:c0a8:105]/v1', // IPv4-mapped 192.168.1.5
+    'https://ollama.local/v1',
+    'https://router.local./v1',
+    'https://model.internal/v1',
+    'https://nas.lan/v1',
+    'https://printer.home.arpa/v1',
+  ];
+  for (const raw of privateUrls) {
+    const client = LH_L1.checkCustomBaseUrl(raw);
+    assert.equal(client.ok, true, `客户端应放行本机/私网：${raw}`);
+    assert.equal(client.message, '');
+    assert.match(client.warning || '', /LUNHENG_ALLOW_PRIVATE_UPSTREAM/, `本机/私网必须给 env 提示：${raw}`);
+
+    const hostDefault = validateUpstreamBaseUrl(raw);
+    assert.equal(hostDefault.ok, false, `宿主默认应拒：${raw}`);
+    assert.equal(hostDefault.code, 'url-private-host', `宿主默认拒绝码：${raw}`);
+
+    const hostAllowed = validateUpstreamBaseUrl(raw, { allowPrivate: true });
+    assert.equal(hostAllowed.ok, true, `宿主 allowPrivate 应放行：${raw}`);
+  }
+});
+
 test('请求体：题目与补充要求会 trim，字数转数字，带语气与模型', () => {
   const req = LH_L1.buildDraftRequest({
     scenario: 'course',
@@ -126,6 +311,31 @@ test('请求体：题目与补充要求会 trim，字数转数字，带语气与
     requirements: '要求',
     rawMaterial: '3 月 5 日在一教 302 举办了团日活动，到场 42 人。',
   });
+});
+
+test('请求体：custom 带 trim 后的 baseUrl/modelId，预设模型一律不带（阶段 14）', () => {
+  const custom = LH_L1.buildDraftRequest({
+    scenario: 'course',
+    tone: 'plain',
+    model: 'custom',
+    topic: '题目',
+    words: 1000,
+    customBaseUrl: '  https://api.example.com/v1  ',
+    customModel: '  my-model  ',
+  });
+  assert.equal(custom.model, 'custom');
+  assert.equal(custom.baseUrl, 'https://api.example.com/v1');
+  assert.equal(custom.modelId, 'my-model');
+
+  for (const model of ['deepseek', 'kimi', 'qwen', 'glm', 'openai']) {
+    const req = LH_L1.buildDraftRequest({
+      scenario: 'course', tone: 'plain', model, topic: '题目', words: 1000,
+      customBaseUrl: 'https://api.example.com/v1', customModel: 'my-model',
+    });
+    assert.equal(req.model, model);
+    assert.equal(Object.prototype.hasOwnProperty.call(req, 'baseUrl'), false, `${model} 不得带 baseUrl`);
+    assert.equal(Object.prototype.hasOwnProperty.call(req, 'modelId'), false, `${model} 不得带 modelId`);
+  }
 });
 
 test('Markdown 清洗：去掉前言 / 补 H1 / 压缩空行 / 归一换行', () => {
@@ -398,7 +608,43 @@ test('设置：fetchStatus / saveKeys 的路径、头与请求体正确', async 
   assert.equal(calls[1].init.method, 'POST');
   assert.equal(calls[1].init.headers['x-lunheng-edit'], '1');
   assert.equal(calls[1].init.headers['content-type'], 'application/json');
-  assert.deepEqual(JSON.parse(calls[1].init.body), { deepseek: 'sk-test-12345678' });
+  // 阶段 14：体固定为 { keys: updates }，空值 / 未收录键名跳过。
+  assert.deepEqual(JSON.parse(calls[1].init.body), { keys: { deepseek: 'sk-test-12345678' } });
+});
+
+test('设置：saveKeys 形状 B —— 对象值可只改 baseUrl/model，custom 三字段一起上行（阶段 14）', async () => {
+  const calls = [];
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (url, init) => {
+      calls.push({ url, init });
+      return new Response(JSON.stringify({ ok: true, configured: {} }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+    await LH_L1.saveKeys({
+      custom: { apiKey: '  sk-custom-12345678  ', baseUrl: '  https://api.example.com/v1  ', model: '  my-model  ' },
+      deepseek: { baseUrl: 'https://my-proxy.example.com' },
+      openai: {},
+      kimi: '   ',
+      nope: 'sk-ignored-12345678',
+    });
+    // 全空时也如实发一次（宿主会 400，客户端不替它做最终判定）。
+    await LH_L1.saveKeys({ deepseek: '' });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].url, '/lunheng-edit/keys');
+  assert.deepEqual(JSON.parse(calls[0].init.body), {
+    keys: {
+      custom: { apiKey: 'sk-custom-12345678', baseUrl: 'https://api.example.com/v1', model: 'my-model' },
+      deepseek: { baseUrl: 'https://my-proxy.example.com' },
+    },
+  });
+  assert.deepEqual(JSON.parse(calls[1].init.body), { keys: {} });
 });
 
 test('streamDraft：HTTP 409 会抛出带 code 的错误', async () => {
@@ -483,6 +729,36 @@ test('改写：请求体 trim style，带 model，非法 op / blockId 被本地�
 
   assert.throws(() => LH_L1.buildEditRequest('b1-2', 'nope', '原文'), /未知改写操作/);
   assert.throws(() => LH_L1.buildEditRequest('bad id!', 'expand', '原文'), /blockId 非法/);
+});
+
+test('改写请求：解析出 custom 时从 loadCfg() 取 baseUrl/modelId，预设模型不带（阶段 14）', () => {
+  resetCfg();
+  LH_L1.saveCfg(Object.assign(LH_L1.defaults(), {
+    model: 'custom',
+    customBaseUrl: '  https://api.example.com/v1  ',
+    customModel: '  my-model  ',
+  }));
+  const custom = LH_L1.buildEditRequest('b1-2', 'expand', '原文', '  简洁  ', 'custom');
+  assert.deepEqual(custom, {
+    blockId: 'b1-2',
+    op: 'expand',
+    text: '原文',
+    model: 'custom',
+    baseUrl: 'https://api.example.com/v1',
+    modelId: 'my-model',
+    style: '简洁',
+  });
+
+  const preset = LH_L1.buildEditRequest('b1-2', 'expand', '原文', '', 'glm');
+  assert.equal(preset.model, 'glm');
+  assert.equal(Object.prototype.hasOwnProperty.call(preset, 'baseUrl'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(preset, 'modelId'), false);
+
+  // 未知模型代号回落到默认 deepseek，同样不能带自定义字段。
+  const unknown = LH_L1.buildEditRequest('b1-2', 'expand', '原文', '', 'nope');
+  assert.equal(unknown.model, 'deepseek');
+  assert.equal(Object.prototype.hasOwnProperty.call(unknown, 'baseUrl'), false);
+  resetCfg();
 });
 
 test('改写：SSE 状态机 idle→requesting→streaming→diff，请求与结果都对', async () => {
@@ -1026,6 +1302,152 @@ test('saveNow：宿主拒绝时返回 ok:false 并把错误写进保存状态（
     assert.equal(res.ok, false);
     assert.match(String(res.reason), /id 非法/);
     assert.equal(LH_L1.getSaveState().state, 'error');
+  } finally {
+    globalThis.fetch = originalFetch;
+    LH_L1.clearDoc();
+  }
+});
+
+// ── 阶段 14/15 加固：双窗口并发保存（baseSavedAt / 冲突 / force）────────────────
+
+test('保存加固：请求带 baseSavedAt，成功后 savedAt 回写 doc 与本地备份', async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  LH_L1.clearDoc();
+  try {
+    let n = 0;
+    globalThis.fetch = async (url, init) => {
+      calls.push({ url: String(url), init });
+      n += 1;
+      return new Response(JSON.stringify({ ok: true, id: 'x', savedAt: 1700000000000 + n }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+    const doc = LH_L1.makeDoc('# 稿\n\n正文。', { topic: '题目' });
+    doc.project = LH_L1.makeProjectId();
+    LH_L1.setDoc(doc, { autosave: false });
+    assert.equal(doc.savedAt, undefined, '新稿还没有服务端时间戳');
+
+    const first = await LH_L1.saveNow();
+    assert.equal(first.ok, true);
+    assert.equal(first.savedAt, 1700000000001);
+    assert.equal(doc.savedAt, 1700000000001, '成功响应必须回写进当前 doc');
+    assert.equal(LH_L1.loadDoc().savedAt, 1700000000001, '本地降级备份也要带 savedAt（刷新后仍能识别冲突）');
+    assert.equal(JSON.parse(calls[0].init.body).baseSavedAt, 0, '首次保存基线是 0（宿主不做冲突检查）');
+
+    const second = await LH_L1.saveNow();
+    assert.equal(second.ok, true);
+    assert.equal(JSON.parse(calls[1].init.body).baseSavedAt, 1700000000001, '第二次保存必须带上次 savedAt 做基线');
+    assert.equal(doc.savedAt, 1700000000002);
+  } finally {
+    globalThis.fetch = originalFetch;
+    LH_L1.clearDoc();
+  }
+});
+
+test('保存冲突：409 → conflict 态且自动保存停手，force 覆盖后回到 saved', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalSetTimeout = globalThis.setTimeout;
+  const originalClearTimeout = globalThis.clearTimeout;
+  const originalWindow = globalThis.window;
+  const calls = [];
+  let scheduled = 0;
+  LH_L1.clearDoc();
+  try {
+    globalThis.window = { addEventListener() {}, localStorage: undefined };
+    globalThis.setTimeout = function () { scheduled += 1; return 1; };
+    globalThis.clearTimeout = function () {};
+    globalThis.fetch = async (url, init) => {
+      const body = JSON.parse(init.body);
+      calls.push({ url: String(url), init, body });
+      if (body.force) {
+        return new Response(JSON.stringify({ ok: true, savedAt: 1700000000777 }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({
+        error: { code: 'conflict', message: '另一个窗口已保存更新版本' },
+        conflict: { id: body.id, savedAt: 1700000000666 },
+      }), { status: 409, headers: { 'content-type': 'application/json' } });
+    };
+    const doc = LH_L1.makeDoc('# 冲突稿\n\n正文。', { topic: '题目' });
+    doc.project = LH_L1.makeProjectId();
+    LH_L1.setDoc(doc, { autosave: false });
+    scheduled = 0;
+
+    const conflict = await LH_L1.saveNow();
+    assert.equal(conflict.ok, false);
+    assert.equal(conflict.conflict, true);
+    assert.match(String(conflict.reason), /另一个窗口/);
+    assert.equal(LH_L1.getSaveState().state, 'conflict');
+    assert.equal(calls.length, 1);
+
+    // conflict 态下自动保存必须停手：flush 直接短路，schedule 不再排定时器。
+    const afterConflict = await LH_L1.flushAutosave();
+    assert.equal(afterConflict, null);
+    assert.equal(calls.length, 1, 'conflict 态下 flushAutosave 不得再发请求');
+    LH_L1.scheduleAutosave();
+    assert.equal(scheduled, 0, 'conflict 态下不得再排自动保存定时器');
+    assert.equal(LH_L1.getSaveState().state, 'conflict', '冲突态不能被自动重试改写');
+
+    // 显式 force 覆盖：请求带 force，成功后回到 saved 且 savedAt 回写。
+    const forced = await LH_L1.saveNow({ force: true });
+    assert.equal(forced.ok, true);
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].body.force, true);
+    assert.equal(calls[1].body.baseSavedAt, 0);
+    assert.equal(LH_L1.getSaveState().state, 'saved');
+    assert.equal(doc.savedAt, 1700000000777);
+  } finally {
+    globalThis.fetch = originalFetch;
+    globalThis.setTimeout = originalSetTimeout;
+    globalThis.clearTimeout = originalClearTimeout;
+    if (originalWindow === undefined) delete globalThis.window;
+    else globalThis.window = originalWindow;
+    LH_L1.clearDoc();
+  }
+});
+
+test('保存冲突：换稿 setDoc / readDoc 把 conflict 清回 idle', async () => {
+  const originalFetch = globalThis.fetch;
+  LH_L1.clearDoc();
+  try {
+    let mode = 'conflict';
+    globalThis.fetch = async (url) => {
+      if (mode === 'read') {
+        const doc = LH_L1.makeDoc('# 读回的稿\n\n正文。', { topic: '题目' });
+        doc.project = '20261127-120000';
+        return new Response(JSON.stringify({ ok: true, id: doc.project, doc }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ error: { code: 'conflict', message: '冲突' } }), {
+        status: 409,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+    const doc = LH_L1.makeDoc('# 稿\n\n正文。', { topic: '题目' });
+    doc.project = LH_L1.makeProjectId();
+    LH_L1.setDoc(doc, { autosave: false });
+    await LH_L1.saveNow();
+    assert.equal(LH_L1.getSaveState().state, 'conflict');
+
+    // 换稿：新稿的自动保存不能被上一份稿的冲突掐死。
+    const next = LH_L1.makeDoc('# 新稿\n\n正文。', { topic: '题目' });
+    next.project = LH_L1.makeProjectId();
+    LH_L1.setDoc(next, { autosave: false });
+    assert.equal(LH_L1.getSaveState().state, 'idle');
+
+    // 再撞一次冲突，然后 readDoc 也要把状态清掉。
+    await LH_L1.saveNow();
+    assert.equal(LH_L1.getSaveState().state, 'conflict');
+    mode = 'read';
+    const loaded = await LH_L1.readDoc('20261127-120000');
+    assert.equal(loaded.project, '20261127-120000');
+    assert.equal(LH_L1.getSaveState().state, 'idle');
   } finally {
     globalThis.fetch = originalFetch;
     LH_L1.clearDoc();

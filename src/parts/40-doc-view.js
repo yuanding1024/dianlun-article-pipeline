@@ -736,6 +736,7 @@ function lhExportFormats() {
 function lhSaveStateLabel(state) {
   if (state === 'pending' || state === 'saving') return '保存中…';
   if (state === 'saved') return '已保存';
+  if (state === 'conflict') return '另一窗口已更新';
   if (state === 'error') return '保存失败';
   return '未保存';
 }
@@ -1238,6 +1239,34 @@ function LHDocView(props) {
     });
   }
 
+  /**
+   * 阶段 14 加固：双窗口并发保存的冲突裁决。
+   * 默认不覆盖（另一个窗口的版本可能更新）；只有用户显式点【以本窗口覆盖】才 force。
+   * 成功后 saveState 回到 saved，冲突提示随订阅自动消失。
+   */
+  function handleForceSave() {
+    setSaveHint('保存中…');
+    var p = null;
+    try {
+      if (!LH_L1 || typeof LH_L1.saveNow !== 'function') throw new Error('保存接口不可用');
+      p = LH_L1.saveNow({ force: true });
+    } catch (e) {
+      if (mountedRef.current) setSaveHint('保存失败：' + (e && e.message ? e.message : String(e)));
+      return;
+    }
+    if (!p || typeof p.then !== 'function') {
+      if (mountedRef.current) setSaveHint('保存失败：保存接口没有返回结果');
+      return;
+    }
+    p.then(function (r) {
+      if (!mountedRef.current) return;
+      setSaveHint(r && r.ok ? '已强制覆盖保存 ' + lhNowHms() : '保存失败：' + ((r && r.reason) || '未知'));
+    }).catch(function (e) {
+      if (!mountedRef.current) return;
+      setSaveHint('保存失败：' + (e && e.message ? e.message : String(e)));
+    });
+  }
+
   function clearDoc() {
     if (typeof window !== 'undefined' && window.confirm && !window.confirm('清空当前初稿？此操作不可撤销。')) return;
     LH_L1.clearDoc();
@@ -1431,6 +1460,20 @@ function LHDocView(props) {
             title: saveInfo && saveInfo.error ? String(saveInfo.error) : 'Ctrl/Cmd+S 立即保存',
           }, lhSaveStateLabel(saveInfo && saveInfo.state)),
           saveHint ? h('span', { style: saveHintStyle, 'data-lh-save-hint': '1' }, saveHint) : null,
+          // 阶段 14 加固：双窗口冲突。默认不覆盖，只给一个危险动作按钮让用户显式裁决。
+          doc && saveInfo && saveInfo.state === 'conflict'
+            ? h('span', {
+              style: Object.assign({}, DS.saveHintErr, { display: 'inline-flex', alignItems: 'center', gap: '6px' }),
+              'data-lh-save-conflict': '1',
+            },
+            '另一个窗口已保存了更新版本',
+            h('button', {
+              type: 'button',
+              style: DS.btnDanger,
+              'data-lh-force-save': '1',
+              onClick: handleForceSave,
+            }, '以本窗口覆盖'))
+            : null,
           exportHint ? h('span', { style: DS.exportHint, 'data-lh-export-hint': '1' }, exportHint) : null)),
       h('div', { style: DS.actions }, actions)),
     h('div', { style: DS.body },

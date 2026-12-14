@@ -80,7 +80,7 @@
 ## 发布完整性
 
 - 发布走 **OIDC Trusted Publishing + `--provenance`**（`.github/workflows/publish.yml`），由 `v*` tag 触发；**禁止本地 `npm publish`**。
-- 发布前门禁（全部 fail-closed）跑在与发布身份隔离的只读 job `gates`（`permissions: contents: read`，不持 `id-token`、不读任何发布凭据）：构建一致性（`build-client --check`）→ 仓库一致性自检 → 单元/路由测试 → UI smoke → bundle smoke → 打包面检查（`npm pack --dry-run`）。`publish` job 以 `needs: gates` 依赖它，是**唯一**持 `id-token: write` 的 job。**windows / macos 与 Node 22 / 24 矩阵**由 `.github/workflows/ci.yml` 的 `test` job 并行执行；`ci.yml` 另有 `package-smoke` job 校验包内不含 credentials / `.env` / `run/` 等敏感文件。tag 与 `package.json` 版本不一致时发布 job 直接失败。
+- 发布前门禁（全部 fail-closed）跑在与发布身份隔离的只读 job `gates`（`permissions: contents: read`，不持 `id-token`、不读任何发布凭据）：构建一致性（`build-client --check`）→ 仓库一致性自检 → 单元/路由测试 → UI smoke → bundle smoke → 打包面检查（`npm pack --dry-run`）。`publish` job 以 `needs: gates` 依赖它，是**唯一**持 `id-token: write` 的 job。**ubuntu / windows 与 Node 22 / 24 矩阵**由 `.github/workflows/ci.yml` 的 `test` job 并行执行（macOS runner 免费额度常因容量排队失败，暂不纳入；POSIX 行为由 ubuntu 覆盖）；`ci.yml` 另有 `package-smoke` job 校验包内不含 credentials / `.env` / `run/` 等敏感文件。tag 与 `package.json` 版本不一致时发布 job 直接失败。
 - **幂等守卫**：目标版本已存在于 npm 时跳过发布。
 - **dist-tag 与发布后审计**：`dsh` dist-tag 仅在本次版本等于 registry `latest` 时前移，且为 best effort（无 dist-tag 权限只打印 warning，不阻断已完成的发布）；随后断言 `npm view <pkg>@<ver> gitHead` == 本次提交 SHA，不符即失败。
 - 历史版本 `2.5.2-dsh.8`–`.12` 为**本地手工发布、无 provenance**（已在 `CHANGELOG.md` 记录）；自 `2.5.2-dsh.13` 起恢复 tag + OIDC 流程。

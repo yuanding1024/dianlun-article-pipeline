@@ -10,16 +10,17 @@ permissions:
 
 jobs:
   test:
-    name: test (${{ matrix.os }} / node ${{ matrix.node }})
+    name: "test (${{ matrix.os }} / node ${{ matrix.node }})"
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # macOS 跳过：macos-latest(arm64) 免费额度常排队失败；POSIX 行为由 ubuntu 覆盖。
+        os: [ubuntu-latest, windows-latest]
         node: [22, 24]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: ${{ matrix.node }}
       - name: Build check (bundle must match source)
@@ -37,8 +38,8 @@ jobs:
     name: package smoke (npm pack)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
       - name: Pack must succeed and stay clean of secrets/runtime artifacts

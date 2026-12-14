@@ -297,28 +297,35 @@ test('并发：同一 id 的 baseSavedAt 不一致时 409 冲突，force 才覆�
   });
 });
 
-test('原子写：rename 失败时原稿保持完好，且不留临时文件', async () => {
+test('原子写：写盘失败时原稿保持完好，且不留临时文件（跨平台）', async () => {
   await withServer(async (base) => {
     const id = '20261123-4000';
     const save = await post(base, '/save', { id, doc: docFixture('原稿') });
     assert.equal(save.status, 200);
-    const file = join(TMP, 'run', id, 'doc.json');
+    const dir = join(TMP, 'run', id);
+    const file = join(dir, 'doc.json');
     const before = readFileSync(file, 'utf8');
 
-    // Windows：把目标设为只读 → rename 覆盖会 EPERM。
-    // 旧实现此时会退化成「直接 writeFileSync 覆盖」，那一步本身就是非原子截断。
-    chmodSync(file, 0o444);
+    // 让写入失败的手段按平台选：
+    // · Windows：目标只读 → rename 覆盖 EPERM（旧实现此时会退化成直接 writeFileSync 覆盖，
+    //   那一步本身就是非原子截断）。
+    // · POSIX：rename 不受文件权限影响（只读文件也能被原子替换），所以改成让**目录**只读——
+    //   临时文件创建即失败，同样走「写入失败、原稿不动」的路径。
+    const isWin = process.platform === 'win32';
+    if (isWin) chmodSync(file, 0o444);
+    else chmodSync(dir, 0o555);
     try {
       const res = await post(base, '/save', { id, doc: docFixture('新稿') });
-      assert.equal(res.status, 500, 'rename 失败应如实报错');
+      assert.equal(res.status, 500, '写盘失败应如实报错');
       const body = await getJson(res);
       assert.equal(body.error.code, 'write-failed');
-      assert.ok(!/EPERM|at .*\.mjs|C:\\\\/.test(JSON.stringify(body)), '错误必须脱敏');
+      assert.ok(!/EPERM|EACCES|at .*\.mjs|[A-Za-z]:\\\\/.test(JSON.stringify(body)), '错误必须脱敏');
       assert.equal(readFileSync(file, 'utf8'), before, '原稿一个字节都不能变');
-      const leftovers = readdirSync(join(TMP, 'run', id)).filter((f) => f.includes('.tmp-'));
+      const leftovers = readdirSync(dir).filter((f) => f.includes('.tmp-'));
       assert.deepEqual(leftovers, [], '临时文件必须清掉');
     } finally {
-      chmodSync(file, 0o666);
+      if (isWin) chmodSync(file, 0o666);
+      else chmodSync(dir, 0o755);
     }
   });
 });

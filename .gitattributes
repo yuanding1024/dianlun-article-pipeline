@@ -1,0 +1,10 @@
+# 全库用 LF 检出，避免 Windows 上 CRLF 导致 build --check / 测试断言与源码漂移
+* text=auto eol=lf
+
+# 二进制
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary

@@ -1,4 +1,4 @@
-> 版本：v20.0.0（DSH bundle 插件）
+> 版本：v20.1.0（DSH bundle 插件）
 
 
 # 投稿就绪检查表（final/交付说明.md 附）

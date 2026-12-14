@@ -3,7 +3,7 @@
 > Un banco de trabajo de escritura china de formato largo sobre [DeepSeek Harness](https://github.com/deepseek-ai) (DSH):
 > **de una frase de tema a un borrador reescrito veinte veces — todo en tu propia máquina.**
 
-> 版本：v20.0.0（DSH bundle 插件）
+> 版本：v20.1.0（DSH bundle 插件）
 
 > 🌐 [English](README.md) ｜ [中文](README-zh.md) ｜ **Español**（este archivo）｜ [Português](README-pt.md) ｜ [हिन्दी](README-hi.md)
 

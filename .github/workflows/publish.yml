@@ -1,0 +1,86 @@
+name: publish
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  # 第一道：只读 job 跑四道机械门 + 随包脚本回归；不持 id-token、不读任何发布凭据。
+  gates:
+    name: release gates
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build check
+        run: node build/build-client.mjs --check
+      - name: Consistency check
+        run: node skills/lunheng-article-pipeline/scripts/consistency-check.mjs
+      - name: Unit + route tests
+        run: node --test --test-timeout=180000 "tests/**/*.test.mjs"
+      - name: UI smoke
+        run: node tests/l1-ui-smoke.mjs
+      - name: Bundle smoke
+        run: node tests/bundle-smoke.mjs
+      - name: Package smoke
+        run: npm pack --dry-run
+
+  # 第二道：唯一持 id-token 的 job，只做 OIDC 发布 + dist-tag + 发布后核对。
+  publish:
+    name: npm publish (OIDC + provenance)
+    needs: gates
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - name: Pinned npm (OIDC trusted publishing + dist-tag support)
+        run: npm install -g npm@11.21.0
+      - name: Publish (idempotent: skip if version already exists)
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
+          TAG="${GITHUB_REF#refs/tags/}"
+          if [ "v${VERSION}" != "${TAG}" ] && [ "v${VERSION}" != "v${TAG}" ]; then
+            echo "tag ${TAG} does not match package version ${VERSION}" >&2
+            exit 1
+          fi
+          if npm view "lunheng-article-pipeline@${VERSION}" version >/dev/null 2>&1; then
+            echo "lunheng-article-pipeline@${VERSION} already published — skip"
+          else
+            npm publish --provenance --access public
+          fi
+      - name: Move dsh dist-tag (only when this is the registry latest; best effort)
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
+          LATEST="$(npm view lunheng-article-pipeline version 2>/dev/null || true)"
+          if [ "${VERSION}" = "${LATEST}" ]; then
+            npm dist-tag add "lunheng-article-pipeline@${VERSION}" dsh \
+              || echo "warning: dist-tag dsh not moved (npm 侧未勾选 Allow npm dist-tag?)"
+          else
+            echo "not latest (${VERSION} vs ${LATEST}) — dist-tag dsh not moved"
+          fi
+      - name: Post-publish audit (published gitHead must equal this commit)
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
+          GITHEAD="$(npm view "lunheng-article-pipeline@${VERSION}" gitHead)"
+          if [ "${GITHEAD}" != "${GITHUB_SHA}" ]; then
+            echo "gitHead mismatch: published=${GITHEAD} expected=${GITHUB_SHA}" >&2
+            exit 1
+          fi
+          echo "published ${VERSION} from ${GITHUB_SHA}"

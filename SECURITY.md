@@ -1,6 +1,6 @@
 # 安全策略（SECURITY）
 
-> 版本：v20.0.0（DSH 原生插件）
+> 版本：v20.1.0（DSH 原生插件）
 
 ## 上报漏洞
 
@@ -79,12 +79,12 @@
 
 ## 发布完整性
 
-- 发布走 **OIDC Trusted Publishing + `--provenance`**（`publish.yml`），由 tag 触发；**禁止本地 `npm publish`**。
-- 发布前四道机械门 + 随包脚本回归测试，全部 fail-closed，且**跑在与发布身份隔离的独立 job 里**（`permissions: contents: read`，不持 `id-token: write`、不读 `NPM_TOKEN`）：① 一致性自检 ② 打包面检查 ③ 机械卫生门 ④ 打包产物冒烟（`npm pack` → 解包 → 入口 `apply` 真跑）＋ 随包脚本回归测试。**windows / macos 矩阵由 `ci.yml` 的 `script-tests` job 并行执行**——发布链是 ubuntu 单跑，跨平台回归由 CI 另一工作流负责（v18.16.0 与主控三岔口 #6 对齐）。`publish` job 以 `needs:` 依赖本 job，门失败即不发布。
+- 发布走 **OIDC Trusted Publishing + `--provenance`**（`.github/workflows/publish.yml`），由 `v*` tag 触发；**禁止本地 `npm publish`**。
+- 发布前门禁（全部 fail-closed）跑在与发布身份隔离的只读 job `gates`（`permissions: contents: read`，不持 `id-token`、不读任何发布凭据）：构建一致性（`build-client --check`）→ 仓库一致性自检 → 单元/路由测试 → UI smoke → bundle smoke → 打包面检查（`npm pack --dry-run`）。`publish` job 以 `needs: gates` 依赖它，是**唯一**持 `id-token: write` 的 job。**windows / macos 与 Node 22 / 24 矩阵**由 `.github/workflows/ci.yml` 的 `test` job 并行执行；`ci.yml` 另有 `package-smoke` job 校验包内不含 credentials / `.env` / `run/` 等敏感文件。tag 与 `package.json` 版本不一致时发布 job 直接失败。
 - **幂等守卫**：目标版本已存在于 npm 时跳过发布。
-- **发布后审计**：断言 `npm view <pkg>@<ver> gitHead` == 本次提交 SHA，且 `dist-tags.dsh` 指向该版本。
+- **dist-tag 与发布后审计**：`dsh` dist-tag 仅在本次版本等于 registry `latest` 时前移，且为 best effort（无 dist-tag 权限只打印 warning，不阻断已完成的发布）；随后断言 `npm view <pkg>@<ver> gitHead` == 本次提交 SHA，不符即失败。
 - 历史版本 `2.5.2-dsh.8`–`.12` 为**本地手工发布、无 provenance**（已在 `CHANGELOG.md` 记录）；自 `2.5.2-dsh.13` 起恢复 tag + OIDC 流程。
-- **`NPM_TOKEN` 的用途与治理**：发布与 `latest` dist-tag 前移**均走 OIDC Trusted Publishing，不需要长期凭据**（前提两件：npm 侧一次性勾选——npmjs.com → 该包 → Settings → Trusted Publishers → `Allow npm dist-tag`，默认关闭；`publish.yml` 的 dist-tag 步显式安装 pinned `npm@11.21.0`）。dist-tag 步的安保属性：**无凭据只 warning、不阻断发布**；**不回退**（仅当本次版本为 registry 最新时才前移）。`NPM_TOKEN` 仅为 **OIDC 失败时的兜底**（当前实测为空值，可在主人方便时删除）；**若配置，治理纪律**：① 细粒度 Automation token、只授本包写权限、最短有效期；② 定期轮换；③ 出现在聊天记录 / 日志 / 截图 / CI 输出即视为已泄露，立即 revoke 重发；④ 永不打印（仅经 `env:` 传递）；⑤ 仓库 secret 名固定 `NPM_TOKEN`（CI 报 E401 = token 失效，按 ③ 处理，或删除该 secret 走纯 OIDC）。**维护者故障排查**（`latest` 落后的分支处置 / `--registry` 与顺序两坑 / 缓存复核 / `dist-tag-check.mjs`）见 `skills/lunheng-article-pipeline/references/maintainers.md` §四；**决策沿革**（2026-09-29「不配 token、人工补打」→ npm 2026-09-30 上线 dist-tag 权限致前提当日消失 → v18.62.8 改 OIDC 自动前移 → v18.62.10 闭环实证）见 `CHANGELOG.md` §18.62.8 与 `audits/机制文件修订记录-2026-10-02-latest自动前移.md`。
+- **`NPM_TOKEN`**：当前 `publish.yml` 不引用任何长期 token（纯 OIDC）；若日后加兜底，治理纪律：① 细粒度 Automation token、只授本包写权限、最短有效期；② 定期轮换；③ 出现在聊天记录 / 日志 / 截图 / CI 输出即视为已泄露，立即 revoke 重发；④ 永不打印（仅经 `env:` 传递）；⑤ secret 名固定 `NPM_TOKEN`。**npm 侧前置条件**：npmjs.com → 本包 → Settings → Trusted Publishers 绑定本仓库的 `.github/workflows/publish.yml`，并勾选 `Allow npm dist-tag`（默认关闭）。**维护者故障排查**见 `skills/lunheng-article-pipeline/references/maintainers.md` §四。
 
 ## 支持的版本
 

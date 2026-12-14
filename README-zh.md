@@ -3,7 +3,7 @@
 > 一个跑在 [DeepSeek Harness](https://github.com/deepseek-ai)（DSH）上的中文长文工作台：
 > **从一句题目到一篇改了 20 遍的稿子，全程在你自己的机器上完成。**
 
-> 版本：v20.0.0（DSH bundle 插件）
+> 版本：v20.1.0（DSH bundle 插件）
 
 > 🌐 [English](README.md) ｜ **中文**（本文件）｜ [Español](README-es.md) ｜ [Português](README-pt.md) ｜ [हिन्दी](README-hi.md)
 

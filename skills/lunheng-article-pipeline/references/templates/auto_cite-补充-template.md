@@ -1,4 +1,4 @@
-> 版本：v20.0.0（DSH bundle 插件）
+> 版本：v20.1.0（DSH bundle 插件）
 
 # auto_cite 预标注补充清单
 

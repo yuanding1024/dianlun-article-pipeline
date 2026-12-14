@@ -3,7 +3,7 @@
 > [DeepSeek Harness](https://github.com/deepseek-ai) (DSH) पर बना चीनी दीर्घ-लेखन कार्यक्षेत्र:
 > **एक विषय-वाक्य से लेकर बीस बार संशोधित मसौदे तक — सब कुछ आपकी ही मशीन पर।**
 
-> 版本：v20.0.0（DSH bundle 插件）
+> 版本：v20.1.0（DSH bundle 插件）
 
 > 🌐 [English](README.md) ｜ [中文](README-zh.md) ｜ [Español](README-es.md) ｜ [Português](README-pt.md) ｜ **हिन्दी**（यह फ़ाइल）
 

@@ -3,7 +3,7 @@
 > A long-form Chinese writing workbench on top of [DeepSeek Harness](https://github.com/deepseek-ai) (DSH):
 > **from one sentence of a topic to a draft rewritten twenty times — all on your own machine.**
 
-> 版本：v20.0.0（DSH bundle 插件）
+> 版本：v20.1.0（DSH bundle 插件）
 
 > 🌐 **English** (this file) ｜ [中文](README-zh.md) ｜ [Español](README-es.md) ｜ [Português](README-pt.md) ｜ [हिन्दी](README-hi.md)
 

@@ -1,0 +1,56 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test (${{ matrix.os }} / node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Build check (bundle must match source)
+        run: node build/build-client.mjs --check
+      - name: Consistency check (docs / version / layout)
+        run: node skills/lunheng-article-pipeline/scripts/consistency-check.mjs
+      - name: Unit + route tests
+        run: node --test --test-timeout=180000 "tests/**/*.test.mjs"
+      - name: UI smoke
+        run: node tests/l1-ui-smoke.mjs
+      - name: Bundle smoke
+        run: node tests/bundle-smoke.mjs
+
+  package-smoke:
+    name: package smoke (npm pack)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Pack must succeed and stay clean of secrets/runtime artifacts
+        run: |
+          npm pack --dry-run --json > pack.json
+          node -e "
+          const files = require('./pack.json')[0].files.map((f) => f.path);
+          const bad = files.filter((p) => /(^|\/)(credentials|\.env|run\/|node_modules|\.git)/.test(p));
+          if (bad.length) { console.error('unexpected files in package:', bad); process.exit(1); }
+          if (!files.includes('lib/client.js') || !files.includes('lib/edit.mjs') || !files.includes('lib/storage.mjs')) {
+            console.error('package is missing runtime files'); process.exit(1);
+          }
+          console.log('pack ok:', files.length, 'files');
+          "
+          rm -f pack.json

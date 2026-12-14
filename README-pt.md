@@ -3,7 +3,7 @@
 > Uma bancada de escrita chinesa de formato longo sobre [DeepSeek Harness](https://github.com/deepseek-ai) (DSH):
 > **de uma frase de tema a um rascunho reescrito vinte vezes — tudo na sua própria máquina.**
 
-> 版本：v20.0.0（DSH bundle 插件）
+> 版本：v20.1.0（DSH bundle 插件）
 
 > 🌐 [English](README.md) ｜ [中文](README-zh.md) ｜ [Español](README-es.md) ｜ **Português**（este arquivo）｜ [हिन्दी](README-hi.md)
 

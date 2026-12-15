@@ -34,7 +34,7 @@ Distribuído via **GitHub** — este repositório é o pacote instalável (`lib/
 Requer DSH (CLI `dsh`), Node 22+ e pnpm:
 
 ```bash
-git clone https://github.com/yuanding1024/lunheng.git
+git clone https://github.com/yuanding1024/lunheng-article-pipeline.git
 dsh plugin --profile <profile> add "file:<caminho absoluto para sua cópia do lunheng>"
 ```
 

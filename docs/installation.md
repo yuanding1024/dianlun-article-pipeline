@@ -8,7 +8,7 @@
 
 ```sh
 # 1) 克隆本仓库
-git clone https://github.com/yuanding1024/lunheng.git
+git clone https://github.com/yuanding1024/lunheng-article-pipeline.git
 cd lunheng
 
 # 2) 把仓库作为本地包装进 DSH profile（<profile> 换成 desktop / web / 自定义名；

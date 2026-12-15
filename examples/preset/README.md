@@ -29,7 +29,7 @@
 ```sh
 # 1. 从 GitHub 克隆后把本地目录装进 profile（DSH 读 dsh.bundle.patch 找到 cordis.patch.yml 加载）
 #    本仓库不发布 npm；npm 上的 lunheng-article-pipeline 是上游维护者 zhuoerbufan 的发布线，不要装错
-git clone https://github.com/yuanding1024/lunheng.git
+git clone https://github.com/yuanding1024/lunheng-article-pipeline.git
 dsh plugin --profile web add "file:<lunheng 仓库绝对路径>"
 
 # 2. （可选，但要让三档工具真的挂上就必做）设三档 subagent 工具的 provider/model 环境变量

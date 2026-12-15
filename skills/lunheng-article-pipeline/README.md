@@ -182,7 +182,7 @@ lunheng-article-pipeline/                    # npm 包（DSH bundle）
 ```sh
 # 1) 从 GitHub 克隆后把本地目录装进 profile（本仓库不发布 npm；
 #    npm 上的 lunheng-article-pipeline 是上游维护者 zhuoerbufan 的发布线，不要装错）
-git clone https://github.com/yuanding1024/lunheng.git
+git clone https://github.com/yuanding1024/lunheng-article-pipeline.git
 dsh plugin --profile web add "file:<lunheng 仓库绝对路径>"
 
 # 2) 仅当旧版 dsh 时，才需手工加 bundle 清单 dsh.profile.bundles

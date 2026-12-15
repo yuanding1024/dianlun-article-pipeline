@@ -28,11 +28,11 @@
   "author": "yuanding1024",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/yuanding1024/lunheng.git"
+    "url": "git+https://github.com/yuanding1024/lunheng-article-pipeline.git"
   },
-  "homepage": "https://github.com/yuanding1024/lunheng#readme",
+  "homepage": "https://github.com/yuanding1024/lunheng-article-pipeline#readme",
   "bugs": {
-    "url": "https://github.com/yuanding1024/lunheng/issues"
+    "url": "https://github.com/yuanding1024/lunheng-article-pipeline/issues"
   },
   "files": [
     "icon.svg",

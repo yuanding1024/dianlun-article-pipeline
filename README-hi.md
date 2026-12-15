@@ -34,7 +34,7 @@ Lunheng की शुरुआत एक **9-भूमिका गहरी ल
 DSH (CLI `dsh`), Node 22+ और pnpm चाहिए:
 
 ```bash
-git clone https://github.com/yuanding1024/lunheng.git
+git clone https://github.com/yuanding1024/lunheng-article-pipeline.git
 dsh plugin --profile <profile> add "file:<आपके lunheng क्लोन का पूरा पाथ>"
 ```
 

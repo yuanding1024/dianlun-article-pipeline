@@ -18,7 +18,7 @@
 
 完整报告见 `docs/安全审计报告-开源前红队.md`（已随包发布）。
 
-> **分发说明（2026-12-14）**：本版通过 **GitHub** 发布（仓库 `yuanding1024/lunheng`，tag `v20.1.0`），**不发布 npm** —— npm 上的 `lunheng-article-pipeline` 由另一位上游维护者 `zhuoerbufan` 发布（仓库 `zuoyunlai/lunheng-article-pipeline-dsh`），与本仓库代码无关。`.github/workflows/publish.yml` 已移除；`package.json` 设 `private: true` 防止误发；安装方式改为 GitHub 源码 / 本地目录，见 `docs/installation.md`。
+> **分发说明（2026-12-14）**：本版通过 **GitHub** 发布（仓库 `yuanding1024/lunheng-article-pipeline`，tag `v20.1.0`），**不发布 npm** —— npm 上的 `lunheng-article-pipeline` 由另一位上游维护者 `zhuoerbufan` 发布（仓库 `zuoyunlai/lunheng-article-pipeline-dsh`），与本仓库代码无关。`.github/workflows/publish.yml` 已移除；`package.json` 设 `private: true` 防止误发；安装方式改为 GitHub 源码 / 本地目录，见 `docs/installation.md`。
 
 ## 阶段 14 · 2026-11-27（收录于 20.1.0）
 

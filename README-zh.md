@@ -36,7 +36,7 @@ v20 在它之上加了一层**两级火箭工作台**：先一键出初稿，再
 需要 DSH（`dsh` CLI）、Node 22+ 与 pnpm：
 
 ```bash
-git clone https://github.com/yuanding1024/lunheng.git
+git clone https://github.com/yuanding1024/lunheng-article-pipeline.git
 dsh plugin --profile <profile> add "file:<你的 lunheng 仓库绝对路径>"
 ```
 

@@ -1,6 +1,6 @@
 > 版本：v20.1.0（DSH bundle 插件）
 
-# 论衡教训库（references/memory/lessons.md）
+# 典论教训库（references/memory/lessons.md）
 
 > 论衡特定教训（paperwriter-specific lessons，仅论衡技能用）。DSH 原生插件。
 > 编号沿袭版本线（#1–#141 已用），本次起续编。主控侧通用教训（DSH agent general）见主控侧 `memory/lessons.md`。

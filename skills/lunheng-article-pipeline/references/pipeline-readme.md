@@ -1,7 +1,7 @@
 > 版本：v20.1.0（DSH bundle 插件）
 
 
-# 论衡（lunheng-article-pipeline）— 通用深度长文多 Agent 流水线 运行手册
+# 典论（lunheng-article-pipeline）— 通用深度长文多 Agent 流水线 运行手册
 
 > **注解聚合（v18.8.0）**：本文版本注解已按同主题合并（单行 最新版本 + 教训），完整演进见 git log 与 CHANGELOG。
 
@@ -68,7 +68,7 @@
   - [G14 中文 AI 痕迹检测器（v2.4.0 新增）](#g14-中文-ai-痕迹检测器v240-新增)
 - [修订回环 ≤2 轮硬约束（deliverables.md）](deliverables.md#修订回环-2-轮硬约束v220-新增v231-定义细化教训-64--120)
 - [M 机械化硬门（deliverables.md）](deliverables.md#m-机械化门控段v220--v221-扩展)
-  - [M 门算法规约（_shared/M-Gate-Algorithm.md）](_shared/M-Gate-Algorithm.md#m-门算法规约论衡当前主流程完整版v2212-phase-d-1-合并)
+  - [M 门算法规约（_shared/M-Gate-Algorithm.md）](_shared/M-Gate-Algorithm.md#m-门算法规约典论当前主流程完整版v2212-phase-d-1-合并)
 - [F 失败模式防御（deliverables.md）](deliverables.md#f-失败模式防御段v220-新增教训-64借鉴-ars-m1-m7--补漏-4-个新模式)
   - [F1-F7 速查（_shared/failure-modes.md）](_shared/failure-modes.md#f1-f7-清单与-g-项映射)
 - [F8 数据信任失败模式（_shared/failure-modes.md）](_shared/failure-modes.md#f8-数据信任失败模式防御段v221-新增教训-77)
@@ -1031,4 +1031,3 @@ H. 党报话语堆砌（重要讲话精神等，全文 ≥3 处，政治学科�
 > **跨阶段写盘前必答两问**：**① 真源在哪**（我改的是不是下游当真那份）／**② 坑位归谁**（这份产物属哪个阶段）——工具层不校验阶段身份，校验只能靠协议。
 >
 > **⚙️ v18.64.0（反哺报告-v5 §v5.0-1）起：工具层开始管「表格第一行」那一栏**。`m-gate-check.mjs --report` 在「目标报告已存在 + **含 T8 裁定** + **被审正文指纹已变**」时**默认拒绝写盘**（exit 3，需人工复核），除非调用方显式声明 `--overwrite-adjudicated`（`final-check.mjs` 已支持透传）。判据：**防的是静默越界，不是禁止越界**——身份只能自报、自报不可信，**显式**才是可机械判定的那一半。`--adjudicate` 正式通道不受此判据约束（它自带四道校验，见 `m-gate-check.mjs` 头注释）；**两个旗标同时给时以裁定通道为准**（`--overwrite-adjudicated` 被忽略——裁定通道本就会合法改写报告）。⚠️ 被拒绝时**磁盘报告不变**，而该步 **stdout 仍会打印一份机械值** → 消费方**以磁盘产物的 `exit` 与进程退出码为准**；`final-check` 会把该步 stderr（含两条出路）转出来，并在 `outputs['m-gate']` 上标 `_stdoutOnly: true`（v18.64.2 自审修正）。
-

@@ -5,7 +5,7 @@
 
 <a id="mgate"></a>
 
-# M 门算法规约（论衡当前主流程完整版，v2.2.12 Phase D-1 合并）
+# M 门算法规约（典论当前主流程完整版，v2.2.12 Phase D-1 合并）
 
 > **M 门项数真源（v18.2.6 审计修复，全库唯一口径；v18.61.1 文档体检反哺补 M-Fact-1；v19.8.0 反哺 v9 D3 补 M-Exist-12）**：**M 门总 26 项 = 机械 25 项（M-Form 1-11 + M-Exist 1-12 + M-Integrity-1 + M-Fact-1）+ 人工 1 项（M-Integrity-2，主控 T7.5 门）**。其余任何文档的 M 门项数表述一律以本行为准；与其不自洽的历史口径视为漂移（机检 `consistency-check.mjs` 断言 A 从 `m-gate-check.mjs` 的 gate 标签派生核对）。
 

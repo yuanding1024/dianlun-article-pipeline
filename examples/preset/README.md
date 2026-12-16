@@ -1,4 +1,4 @@
-# examples/preset/ — 论衡分档安装指南
+# examples/preset/ — 分档安装指南
 
 > 版本：v20.1.0
 
@@ -9,7 +9,7 @@
 > `agent-tiered/cordis.yml`，**名字不落在契约上** ⇒ 当时的正确说法是「本目录不是 preset，只是一份配置片段」
 > （反哺报告 N3 如实登记过）。v19.0.0 **改名到契约名**：`agent.cordis.yml` —— 契约面就此闭合。
 > 注意两件事：① 本目录**不会**被自动扫描（DSH 只扫它配置的 preset 根），要**放进/软链到你的 preset 根**才生效（见 §6）；
-> ② **预设不携带技能**——论衡技能由包入口 `ctx.skills.register()` 注册（runtime rank 250），刻意不做 `customSkillDirs`
+> ② **预设不携带技能**——典论技能由包入口 `ctx.skills.register()` 注册（runtime rank 250），刻意不做 `customSkillDirs`
 > / `baseUrl` 携带（双注册会**静默**由 250 压过 300；理由见 `agent.cordis.yml` 头注释）。
 
 > **v18.62.4 更正（全量审计-v18.62.3 P1-12）+ v19.0.0 路径更新**：本目录现有 **3 个条目**——`preset.yml`（给主人读的分档说明）

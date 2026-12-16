@@ -1,4 +1,4 @@
-# Lunheng · 论衡
+# Dianlun · 典论
 
 > A long-form Chinese writing workbench on top of [DeepSeek Harness](https://github.com/deepseek-ai) (DSH):
 > **from one sentence of a topic to a draft rewritten twenty times — all on your own machine.**
@@ -7,7 +7,9 @@
 
 > 🌐 **English** (this file) ｜ [中文](README-zh.md) ｜ [Español](README-es.md) ｜ [Português](README-pt.md) ｜ [हिन्दी](README-hi.md)
 
-Lunheng started as a **9-role deep-writing pipeline** (topic → retrieval → analysis → drafting → critique →
+> Rename note: the project is now branded **Dianlun** (GitHub repo `dianlun-article-pipeline`); the plugin package, slash commands and UI labels still use `lunheng` / 论衡 for backward compatibility.
+
+Dianlun started as a **9-role deep-writing pipeline** (topic → retrieval → analysis → drafting → critique →
 audit → revision → figures → final check). v20 adds a **two-stage workbench** on top of it: generate a first
 draft in one click, then perform surgery on it paragraph by paragraph. Both share one Block document model —
 every character you edit in the UI lands back on disk as a Markdown file.
@@ -37,8 +39,8 @@ Distributed via **GitHub** — this repository is the installable package (`lib/
 Requires DSH (`dsh` CLI), Node 22+ and pnpm:
 
 ```bash
-git clone https://github.com/yuanding1024/lunheng-article-pipeline.git
-dsh plugin --profile <profile> add "file:<absolute path to your lunheng checkout>"
+git clone https://github.com/yuanding1024/dianlun-article-pipeline.git
+dsh plugin --profile <profile> add "file:<absolute path to your dianlun checkout>"
 ```
 
 On Windows you can instead run the bundled installer (backs up the 5 runtime files, verifies hashes, rolls back on failure):

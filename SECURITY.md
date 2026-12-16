@@ -6,7 +6,7 @@
 
 发现安全问题时**请勿开公开 issue**。请通过以下任一私密渠道上报：
 
-- GitHub **Private vulnerability reporting**（推荐）：<https://github.com/yuanding1024/lunheng-article-pipeline/security/advisories/new>
+- GitHub **Private vulnerability reporting**（推荐）：<https://github.com/yuanding1024/dianlun-article-pipeline/security/advisories/new>
   > **v18.2.4 复核（第三方审计 D.2）**：该开关此前**没开**——`GET /repos/…/private-vulnerability-reporting` 返回 `{"enabled":false}`，即本节旧文写的「仓库 → Security → Report a vulnerability」**当时是个死链**（公开仓库上尤其糟：报告者照文档走却找不到入口，只剩开公开 issue 一途）。现已开启并核验为 `{"enabled":true}`。
 - 邮件：`yuanding1024@users.noreply.github.com`（标题加 `[SECURITY] lunheng-article-pipeline`）
 

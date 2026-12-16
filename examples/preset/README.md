@@ -29,8 +29,8 @@
 ```sh
 # 1. 从 GitHub 克隆后把本地目录装进 profile（DSH 读 dsh.bundle.patch 找到 cordis.patch.yml 加载）
 #    本仓库不发布 npm；npm 上的 lunheng-article-pipeline 是上游维护者 zhuoerbufan 的发布线，不要装错
-git clone https://github.com/yuanding1024/lunheng-article-pipeline.git
-dsh plugin --profile web add "file:<lunheng 仓库绝对路径>"
+git clone https://github.com/yuanding1024/dianlun-article-pipeline.git
+dsh plugin --profile web add "file:<dianlun 仓库绝对路径>"
 
 # 2. （可选，但要让三档工具真的挂上就必做）设三档 subagent 工具的 provider/model 环境变量
 #    v18.2.6 起：不设任何变量 = 三档行**根本不装载**（不再是「装载但全继承」）

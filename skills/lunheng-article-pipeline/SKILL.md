@@ -243,4 +243,4 @@ whenToUse: "「何时该用」与「何时不该用」的完整判据已并入 d
 ## 📦 发布面（维护者向，运行期不必读）
 
 > **单一真源 = [`references/maintainers.md`](references/maintainers.md) §四「发布面事实」**——npm 包**含/不含**什么、双重机械保证（files 白名单 + `repo-hygiene-check` 负清单 + `pack-smoke` mustNotShip）、`latest`/`dsh` dist-tag 由 OIDC 维护、**核验陷阱（`npm view` 读缓存/镜像 ⇒ 权威结论直查注册表 API；上游 dist-tag 核验脚本未随开源包发布）**，全在该节。
-> 教训沉淀为「建议待主人 review」，不自动写入共享状态；完整设计见 <https://github.com/yuanding1024/lunheng-article-pipeline>。
+> 教训沉淀为「建议待主人 review」，不自动写入共享状态；完整设计见 <https://github.com/yuanding1024/dianlun-article-pipeline>。

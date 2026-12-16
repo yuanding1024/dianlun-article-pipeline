@@ -156,8 +156,8 @@ DSH 下的三个关键适配：
 
 ```sh
 # 1) 从 GitHub 克隆，再把本地目录装进 profile
-git clone https://github.com/yuanding1024/lunheng-article-pipeline.git
-dsh plugin --profile web add "file:<lunheng 仓库绝对路径>"
+git clone https://github.com/yuanding1024/dianlun-article-pipeline.git
+dsh plugin --profile web add "file:<dianlun 仓库绝对路径>"
 
 # 2) （旧版 dsh 才需要）手动把 "lunheng-article-pipeline" 追加进
 #    $DSH_HOME/profiles/web/package.json 的 dsh.profile.bundles
@@ -210,7 +210,7 @@ dsh plugin --profile web add "file:<lunheng 仓库绝对路径>"
 
 ## 获取方式
 
-- **GitHub（DSH bundle）**：https://github.com/yuanding1024/lunheng-article-pipeline
+- **GitHub（DSH bundle）**：https://github.com/yuanding1024/dianlun-article-pipeline
 - **npm**：本仓库不发布 npm（npm 上的 `lunheng-article-pipeline` 属于上游维护者 `zhuoerbufan`，与本仓库 v20 代码无关）
 - **历史版本线（独立化前）**：https://github.com/zuoyunlai/lunheng-article-pipeline
 

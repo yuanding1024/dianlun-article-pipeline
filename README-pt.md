@@ -1,4 +1,4 @@
-# Lunheng · 论衡 — bancada de redação longa
+# Dianlun · 典论 — bancada de redação longa
 
 > Uma bancada de escrita chinesa de formato longo sobre [DeepSeek Harness](https://github.com/deepseek-ai) (DSH):
 > **de uma frase de tema a um rascunho reescrito vinte vezes — tudo na sua própria máquina.**
@@ -7,7 +7,9 @@
 
 > 🌐 [English](README.md) ｜ [中文](README-zh.md) ｜ [Español](README-es.md) ｜ **Português**（este arquivo）｜ [हिन्दी](README-hi.md)
 
-Lunheng nasceu como uma **pipeline de escrita profunda de 9 papéis** (tema → busca → análise → redação → crítica → auditoria → revisão → figuras → verificação final). O v20 adiciona uma **bancada de duas etapas**: gera um primeiro rascunho com um clique e depois opera sobre ele parágrafo a parágrafo. Ambos compartilham um único modelo de documento em blocos: cada caractere editado na interface volta ao disco como um arquivo Markdown.
+> Nota de renomeação: o projeto agora se chama **Dianlun** (repositório `dianlun-article-pipeline`); o pacote do plugin, os comandos de barra e os textos da interface ainda usam `lunheng` / 论衡 por compatibilidade com versões anteriores.
+
+Dianlun nasceu como uma **pipeline de escrita profunda de 9 papéis** (tema → busca → análise → redação → crítica → auditoria → revisão → figuras → verificação final). O v20 adiciona uma **bancada de duas etapas**: gera um primeiro rascunho com um clique e depois opera sobre ele parágrafo a parágrafo. Ambos compartilham um único modelo de documento em blocos: cada caractere editado na interface volta ao disco como um arquivo Markdown.
 
 ---
 
@@ -34,8 +36,8 @@ Distribuído via **GitHub** — este repositório é o pacote instalável (`lib/
 Requer DSH (CLI `dsh`), Node 22+ e pnpm:
 
 ```bash
-git clone https://github.com/yuanding1024/lunheng-article-pipeline.git
-dsh plugin --profile <profile> add "file:<caminho absoluto para sua cópia do lunheng>"
+git clone https://github.com/yuanding1024/dianlun-article-pipeline.git
+dsh plugin --profile <profile> add "file:<caminho absoluto para sua cópia do dianlun>"
 ```
 
 No Windows você também pode rodar o instalador incluído (faz backup dos 5 arquivos de execução, verifica hashes e reverte se falhar):

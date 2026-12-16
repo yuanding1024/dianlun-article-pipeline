@@ -1,4 +1,4 @@
-# Lunheng · 论衡 — banco de trabajo de redacción larga
+# Dianlun · 典论 — banco de trabajo de redacción larga
 
 > Un banco de trabajo de escritura china de formato largo sobre [DeepSeek Harness](https://github.com/deepseek-ai) (DSH):
 > **de una frase de tema a un borrador reescrito veinte veces — todo en tu propia máquina.**
@@ -7,7 +7,9 @@
 
 > 🌐 [English](README.md) ｜ [中文](README-zh.md) ｜ **Español**（este archivo）｜ [Português](README-pt.md) ｜ [हिन्दी](README-hi.md)
 
-Lunheng nació como una **pipeline de escritura profunda de 9 roles** (tema → búsqueda → análisis → redacción → crítica → auditoría → revisión → figuras → verificación final). v20 añade encima un **banco de trabajo de dos etapas**: genera un primer borrador con un clic y luego opera sobre él párrafo a párrafo. Ambos comparten un único modelo de documento por bloques: cada carácter que editas en la interfaz vuelve al disco como un archivo Markdown.
+> Nota de cambio de nombre: el proyecto ahora se llama **Dianlun** (repositorio `dianlun-article-pipeline`); el paquete del plugin, los comandos de barra y los textos de la interfaz siguen usando `lunheng` / 论衡 por compatibilidad con versiones anteriores.
+
+Dianlun nació como una **pipeline de escritura profunda de 9 roles** (tema → búsqueda → análisis → redacción → crítica → auditoría → revisión → figuras → verificación final). v20 añade encima un **banco de trabajo de dos etapas**: genera un primer borrador con un clic y luego opera sobre él párrafo a párrafo. Ambos comparten un único modelo de documento por bloques: cada carácter que editas en la interfaz vuelve al disco como un archivo Markdown.
 
 ---
 
@@ -34,8 +36,8 @@ Se distribuye vía **GitHub** — este repositorio es el paquete instalable (`li
 Requiere DSH (CLI `dsh`), Node 22+ y pnpm:
 
 ```bash
-git clone https://github.com/yuanding1024/lunheng-article-pipeline.git
-dsh plugin --profile <profile> add "file:<ruta absoluta a tu copia de lunheng>"
+git clone https://github.com/yuanding1024/dianlun-article-pipeline.git
+dsh plugin --profile <profile> add "file:<ruta absoluta a tu copia de dianlun>"
 ```
 
 En Windows también puedes ejecutar el instalador incluido (copia de seguridad de los 5 archivos de ejecución, verifica hashes y revierte si falla):

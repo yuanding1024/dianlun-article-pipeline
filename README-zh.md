@@ -1,4 +1,4 @@
-# 论衡 · Lunheng
+# 典论 · Dianlun
 
 > 一个跑在 [DeepSeek Harness](https://github.com/deepseek-ai)（DSH）上的中文长文工作台：
 > **从一句题目到一篇改了 20 遍的稿子，全程在你自己的机器上完成。**
@@ -7,7 +7,9 @@
 
 > 🌐 [English](README.md) ｜ **中文**（本文件）｜ [Español](README-es.md) ｜ [Português](README-pt.md) ｜ [हिन्दी](README-hi.md)
 
-论衡最初是一条「9 角色深度长文流水线」（定题 → 检索 → 分析 → 写作 → 批判 → 审计 → 修订 → 配图 → 终检）。
+> 更名说明：对外项目名已由「论衡」改为「典论」（GitHub 仓库 `dianlun-article-pipeline`）；插件包名、斜杠命令与界面文案暂沿用 `lunheng` / 论衡 以兼容旧版。
+
+典论最初是一条「9 角色深度长文流水线」（定题 → 检索 → 分析 → 写作 → 批判 → 审计 → 修订 → 配图 → 终检）。
 v20 在它之上加了一层**两级火箭工作台**：先一键出初稿，再逐段做手术。两者共用同一份 Block 文档模型，
 你在界面上改的每个字，都能落回磁盘上的一篇 Markdown。
 
@@ -36,8 +38,8 @@ v20 在它之上加了一层**两级火箭工作台**：先一键出初稿，再
 需要 DSH（`dsh` CLI）、Node 22+ 与 pnpm：
 
 ```bash
-git clone https://github.com/yuanding1024/lunheng-article-pipeline.git
-dsh plugin --profile <profile> add "file:<你的 lunheng 仓库绝对路径>"
+git clone https://github.com/yuanding1024/dianlun-article-pipeline.git
+dsh plugin --profile <profile> add "file:<你的 dianlun 仓库绝对路径>"
 ```
 
 Windows 也可以直接跑仓库自带的安装脚本（备份 5 个运行时文件、校验哈希、失败自动回滚）：
